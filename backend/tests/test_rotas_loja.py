@@ -88,7 +88,7 @@ def test_rotas_de_leitura_com_os_dados_do_seed(cliente, engine_app):
         ('/api/loja/bloqueios', {}),
         ('/api/loja/servicos', {}),
         ('/api/loja/locais', {}),
-        ('/api/loja/locais/rotulos', {}),
+        ('/api/loja/configuracoes/rotulos-locais', {}),
         ('/api/loja/materiais', {}),
         ('/api/loja/categorias-material', {}),
         ('/api/loja/agendamentos', {}),
@@ -106,4 +106,7 @@ def test_rotas_de_leitura_com_os_dados_do_seed(cliente, engine_app):
     resumo = cliente.get('/api/loja/inicio', headers=admin).json()
     assert len(resumo['solicitacoes_site']) == 1
     assert resumo['clientes_cadastrados'] == 3
-    assert cliente.get('/api/loja/locais/rotulos', headers=admin).json()['rotulo_local'] == 'Consultório'
+    assert (
+        cliente.get('/api/loja/configuracoes/rotulos-locais', headers=admin).json()['rotulo_local']
+        == 'Consultório'
+    )

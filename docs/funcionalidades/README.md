@@ -13,3 +13,5 @@ Uma especificação por funcionalidade (`<slug>.md`), escrita pelo agente `coord
 | [Mobile first: site e painéis (DIR-004)](mobile-first.md) | aprovada | feat/mobile-first |
 | [Notificações (sino, e-mail por SMTP da loja, lembrete)](notificacoes.md) | aprovada | feat/notificacoes |
 | [Pagamento do atendimento (concluir só ao marcar como pago)](pagamento-atendimento.md) | aprovada | feat/pagamento-atendimento |
+| [Usos por unidade do material (rendimento)](usos-por-unidade.md) | aprovada | feat/usos-material-e-ajustes |
+| [Nome dos locais em Dados da loja e filtro de situação nos Agendamentos](rotulos-e-filtro-situacao.md) | aprovada | feat/usos-material-e-ajustes |

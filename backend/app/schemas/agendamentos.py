@@ -23,7 +23,7 @@ from app.schemas.comum import (
     texto_opcional,
 )
 from app.schemas.locais import validar_link
-from app.schemas.servicos import ServicoSaida
+from app.schemas.servicos import ServicoSaida, UsosDoMaterial
 
 
 class AgendamentoEntrada(Entrada):
@@ -97,6 +97,7 @@ class MaterialUsadoSaida(BaseModel):
     nome: str
     unidade: str
     quantidade: DecimalSaida
+    usos_por_unidade: UsosDoMaterial
 
 
 class AgendamentoSaida(Controle):
@@ -160,6 +161,7 @@ class MaterialApoio(Esquema):
     id: UUID
     nome: str
     unidade: str
+    usos_por_unidade: UsosDoMaterial
 
 
 class ApoioAgendamento(BaseModel):

@@ -286,6 +286,11 @@ body {
   flex-basis: 300px;
 }
 
+/* Várias situações marcadas: as etiquetas recolhem em "+N" (maxTagCount responsivo) */
+.barra-filtros-campos > .filtro-situacao {
+  flex-basis: 320px;
+}
+
 .barra-filtros-acoes {
   display: flex;
   align-items: center;
@@ -687,6 +692,13 @@ body {
   width: 160px;
 }
 
+/* Esqueleto no formato dos dois campos de "Como a loja chama os locais" */
+.rotulos-locais-carregando {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--espaco-2) var(--espaco-4);
+}
+
 @media (max-width: 575px) {
   .form-em-linha.ant-form-inline .ant-form-item {
     flex: 1 1 100%;
@@ -1002,8 +1014,41 @@ body {
   width: 100%;
 }
 
+/* Cabe o número e o sufixo (un, cx, usos) */
 .ant-form-item .ant-input-number.campo-quantidade {
-  width: 80px;
+  width: 112px;
+}
+
+/* Material com usos (MAT-09): linha de apoio embaixo da quantidade em estoque */
+.estoque-celula {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.estoque-celula .texto-apoio {
+  white-space: nowrap;
+  padding-right: var(--espaco-2);
+}
+
+.cartao-tabela .estoque-celula {
+  align-items: flex-start;
+}
+
+/* No cartão o valor fica à esquerda: alinha com o texto do botão (que tem recuo interno) */
+.cartao-tabela .estoque-celula .texto-apoio {
+  white-space: normal;
+  padding-right: 0;
+  padding-left: var(--espaco-2);
+}
+
+/* Aviso que não bloqueia salvar, ao lado do campo (contraste AA, não o laranja do antd) */
+.aviso-campo {
+  display: block;
+  margin-top: var(--espaco-1);
+  color: var(--tom-atencao);
 }
 
 .ant-form-item .ant-input-number.campo-valor {

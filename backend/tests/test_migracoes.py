@@ -2,6 +2,7 @@
 
 from alembic import command
 from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.auth.catalogo import MODULOS, RECURSOS
 from app.models import Base, Funcionalidade, Recurso
@@ -279,10 +280,8 @@ def test_0004_login_fora_do_historico_e_textos_dos_recursos():
             }
         assert len(textos) == 12
         assert textos['clientes'] == ('Ver lista e ficha', 'Cadastrar, editar, inativar')
-        assert textos['locais'] == (
-            'Ver salas, cadeiras, links online...',
-            'Cadastrar, editar, inativar e definir como a loja chama os locais',
-        )
+        # A 0010 tirou "definir como a loja chama os locais" (CFG-07: passou para Dados da loja)
+        assert textos['locais'] == ('Ver salas, cadeiras, links online...', 'Cadastrar, editar e inativar')
         assert logar(funcionario) == []  # o login ficou fora da auditoria
 
         command.downgrade(config, '0003')
@@ -295,6 +294,210 @@ def test_0004_login_fora_do_historico_e_textos_dos_recursos():
 
         command.upgrade(config, 'head')
         assert len(logar(funcionario)) == 1  # o novo login não entrou
+    finally:
+        engine.dispose()
+        servidor = create_engine(url.set(database='postgres'), isolation_level='AUTOCOMMIT')
+        with servidor.connect() as conexao:
+            conexao.execute(text(f'DROP DATABASE IF EXISTS "{url.database}" WITH (FORCE)'))
+        servidor.dispose()
+
+
+def test_0010_usos_por_unidade_sobe_e_desce():
+    """0010: colunas de usos e o trigger que calcula as unidades; o downgrade volta à 0009 e recusa
+    movimentações só de usos (quantidade 0), que o CHECK antigo não aceita."""
+    import pytest
+
+    from tests.fabricas import criar_funcionario
+
+    url = URL_DONO.set(database=f'{URL_DONO.database}_migracao10')
+    recriar_banco(url)
+    config = config_alembic(url)
+    engine = create_engine(url)
+
+    def um(sql, **params):
+        with sessao(engine) as db:
+            resultado = db.execute(text(sql), params)
+            return resultado.one() if resultado.returns_rows else None
+
+    def movimentar(material, tipo, quantidade, usos=None, agendamento=None, motivo=None):
+        valores = {'loja_id': loja.id, 'material_id': material, 'tipo': tipo, 'quantidade': quantidade}
+        valores |= {'agendamento_id': agendamento, 'motivo': motivo}
+        if usos is not None:  # a coluna só existe da 0010 em diante
+            valores['usos'] = usos
+        colunas = ', '.join(valores)
+        parametros = ', '.join(f':{c}' for c in valores)
+        sql = f'INSERT INTO movimentacoes_estoque ({colunas}) VALUES ({parametros}) RETURNING quantidade'
+        return um(sql, **valores)[0]
+
+    try:
+        command.upgrade(config, 'head')
+        loja, perfis = criar_loja(engine, 'loja-x')
+        prof = criar_funcionario(engine, loja, perfis['Profissional'], 'p@x.com')
+        cliente = um(
+            "INSERT INTO clientes (loja_id, nome, sobrenome, telefone) VALUES (:l, 'Ana', 'Lima', '(11) 98888-1111')"
+            ' RETURNING id',
+            l=loja.id,
+        )[0]
+        agendamento = um(
+            'INSERT INTO agendamentos (loja_id, cliente_id, funcionario_id, inicio, fim, status)'
+            " VALUES (:l, :c, :f, '2030-01-07 12:00+00', '2030-01-07 13:00+00', 'concluido') RETURNING id",
+            l=loja.id,
+            c=cliente,
+            f=prof.id,
+        )[0]
+        material = um(
+            "INSERT INTO materiais (loja_id, nome, unidade, usos_por_unidade) VALUES (:l, 'Pó', 'un', 5) RETURNING id",
+            l=loja.id,
+        )[0]
+        movimentar(material, 'entrada', 10)
+        assert movimentar(material, 'saida_atendimento', -1, usos=-5, agendamento=agendamento) == -1
+        assert um('SELECT quantidade_atual, usos_consumidos FROM materiais WHERE id = :i', i=material) == (
+            9,
+            0,
+        )
+
+        command.downgrade(config, '0009')  # sem movimentação só de usos: desce
+        with engine.connect() as conexao:
+            colunas = {c['name'] for c in inspect(conexao).get_columns('materiais')}
+            colunas |= {c['name'] for c in inspect(conexao).get_columns('movimentacoes_estoque')}
+            funcao = conexao.execute(
+                text("SELECT count(*) FROM pg_proc WHERE proname = 'calcular_movimentacao_usos'")
+            )
+            assert funcao.scalar() == 0
+            escrita = conexao.execute(
+                text("SELECT escrita, descricao FROM recursos WHERE codigo = 'locais'")
+            ).one()
+        assert {'usos_por_unidade', 'usos_consumidos', 'usos'}.isdisjoint(colunas)
+        assert escrita == (
+            'Cadastrar, editar, inativar e definir como a loja chama os locais',
+            'Leitura: Ver salas, cadeiras, links online.... '
+            'Escrita: Cadastrar, editar, inativar e definir como a loja chama os locais.',
+        )
+        # Comportamento da 0009: a movimentação soma a quantidade; quantidade 0 é recusada
+        movimentar(material, 'perda', -2, motivo='Vazou')
+        assert um('SELECT quantidade_atual FROM materiais WHERE id = :i', i=material) == (7,)
+        with pytest.raises(IntegrityError):
+            movimentar(material, 'ajuste', 0, motivo='x')
+
+        command.upgrade(config, 'head')
+        assert um('SELECT usos_por_unidade, usos_consumidos FROM materiais WHERE id = :i', i=material) == (
+            1,
+            0,
+        )
+        assert um("SELECT escrita FROM recursos WHERE codigo = 'locais'") == ('Cadastrar, editar e inativar',)
+        um('UPDATE materiais SET usos_por_unidade = 5 WHERE id = :i', i=material)
+        assert movimentar(material, 'saida_atendimento', -1, usos=-1, agendamento=agendamento) == 0
+        with pytest.raises(RuntimeError, match='só de usos'):
+            command.downgrade(config, '0009')
+        assert um('SELECT version_num FROM alembic_version') == ('0010',)
+    finally:
+        engine.dispose()
+        servidor = create_engine(url.set(database='postgres'), isolation_level='AUTOCOMMIT')
+        with servidor.connect() as conexao:
+            conexao.execute(text(f'DROP DATABASE IF EXISTS "{url.database}" WITH (FORCE)'))
+        servidor.dispose()
+
+
+def test_0011_contagem_de_usos_sobe_e_desce():
+    """0011: contagem numerada (MAT-14). Na subida, as movimentações em usos que já existem recebem a contagem
+    atual do material; o downgrade volta à 0010 (colunas e funções)."""
+    from tests.fabricas import criar_funcionario
+
+    url = URL_DONO.set(database=f'{URL_DONO.database}_migracao11')
+    recriar_banco(url)
+    config = config_alembic(url)
+    engine = create_engine(url)
+
+    def um(sql, **params):
+        with sessao(engine) as db:
+            resultado = db.execute(text(sql), params)
+            return resultado.one() if resultado.returns_rows else None
+
+    def movimentar(**valores):
+        valores = {'loja_id': loja.id, 'material_id': material, **valores}
+        colunas = ', '.join(valores)
+        parametros = ', '.join(f':{c}' for c in valores)
+        return um(
+            f'INSERT INTO movimentacoes_estoque ({colunas}) VALUES ({parametros}) RETURNING quantidade',
+            **valores,
+        )[0]
+
+    def colunas(tabela):
+        with engine.connect() as conexao:
+            return {c['name'] for c in inspect(conexao).get_columns(tabela)}
+
+    def estado():
+        return um('SELECT quantidade_atual, usos_consumidos FROM materiais WHERE id = :i', i=material)
+
+    try:
+        command.upgrade(config, '0010')
+        loja, perfis = criar_loja(engine, 'loja-x')
+        prof = criar_funcionario(engine, loja, perfis['Profissional'], 'p@x.com')
+        cliente = um(
+            "INSERT INTO clientes (loja_id, nome, sobrenome, telefone) VALUES (:l, 'Ana', 'Lima', '(11) 98888-1111')"
+            ' RETURNING id',
+            l=loja.id,
+        )[0]
+        agendamento = um(
+            'INSERT INTO agendamentos (loja_id, cliente_id, funcionario_id, inicio, fim, status)'
+            " VALUES (:l, :c, :f, '2030-01-07 12:00+00', '2030-01-07 13:00+00', 'concluido') RETURNING id",
+            l=loja.id,
+            c=cliente,
+            f=prof.id,
+        )[0]
+        material = um(
+            "INSERT INTO materiais (loja_id, nome, unidade, usos_por_unidade) VALUES (:l, 'Pó', 'un', 5) RETURNING id",
+            l=loja.id,
+        )[0]
+        movimentar(tipo='entrada', quantidade=10)
+        movimentar(tipo='saida_atendimento', quantidade=0, usos=-6, agendamento_id=agendamento)
+        assert estado() == (9, 1)
+
+        command.upgrade(config, 'head')
+        assert um('SELECT usos_versao FROM materiais WHERE id = :i', i=material) == (1,)
+        versoes = 'SELECT usos, usos_versao FROM movimentacoes_estoque WHERE material_id = :i ORDER BY criado_em, id'
+        with engine.connect() as conexao:
+            assert conexao.execute(text(versoes), {'i': material}).all() == [(None, None), (-6, 1)]
+        um('UPDATE materiais SET usos_por_unidade = 4 WHERE id = :i', i=material)
+        assert um('SELECT usos_versao, usos_consumidos FROM materiais WHERE id = :i', i=material) == (2, 0)
+        # Estorno da contagem anterior: volta a unidade que saiu, o contador não muda
+        assert (
+            movimentar(
+                tipo='ajuste',
+                quantidade=0,
+                usos=6,
+                usos_versao=1,
+                agendamento_id=agendamento,
+                motivo='Estorno',
+            )
+            == 1
+        )
+        assert estado() == (10, 0)
+
+        command.downgrade(config, '0010')
+        assert 'usos_versao' not in colunas('materiais') | colunas('movimentacoes_estoque')
+        with engine.connect() as conexao:
+            restricoes = conexao.execute(
+                text(
+                    "SELECT count(*) FROM pg_constraint WHERE conname IN ('ck_materiais_usos_versao',"
+                    " 'ck_movimentacoes_estoque_usos_versao')"
+                )
+            ).scalar()
+            indice = conexao.execute(
+                text(
+                    "SELECT count(*) FROM pg_indexes WHERE indexname = 'movimentacoes_estoque_usos_versao_idx'"
+                )
+            ).scalar()
+        assert (restricoes, indice) == (0, 0)
+        # Funções da 0010: a baixa em usos continua funcionando
+        assert movimentar(tipo='saida_atendimento', quantidade=0, usos=-4, agendamento_id=agendamento) == -1
+        assert estado() == (9, 0)
+        um('UPDATE materiais SET usos_por_unidade = 5 WHERE id = :i', i=material)
+
+        command.upgrade(config, 'head')
+        with engine.connect() as conexao:
+            todas = conexao.execute(text(versoes), {'i': material}).all()
+        assert todas == [(None, None), (-6, 1), (6, 1), (-4, 1)]  # a numeração anterior se perdeu
     finally:
         engine.dispose()
         servidor = create_engine(url.set(database='postgres'), isolation_level='AUTOCOMMIT')

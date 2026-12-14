@@ -1,4 +1,7 @@
-"""Locais (/api/loja/locais) e como a loja os chama no menu (/api/loja/locais/rotulos). Recurso: locais.
+"""Locais (/api/loja/locais). Recurso: locais.
+
+Como a loja chama os locais (Sala, Cadeira...) é configuração: /api/loja/configuracoes/rotulos-locais
+(Dados da loja, CFG-07).
 
 Local não é excluído: é inativado (some dos novos agendamentos, o histórico continua).
 
@@ -20,8 +23,6 @@ from app.schemas.locais import (
     LocalEntrada,
     LocalSaida,
     OpcoesLocal,
-    RotulosEntrada,
-    RotulosSaida,
     ServicoDoLocal,
     ServicoOpcaoLocal,
 )
@@ -34,7 +35,6 @@ from app.services.comum import (
     inicio_do_dia,
     sincronizar_vinculos,
 )
-from app.services.configuracoes import configuracao_da_loja
 
 ERROS = {403: {'model': Erro}, 404: {'model': Erro}, 409: {'model': Erro}}
 router = APIRouter(prefix='/locais', tags=['Loja: locais'], responses=ERROS)
@@ -94,24 +94,6 @@ def _gravar_servicos(ctx: ContextoLoja, local: Local, servico_ids: list[UUID] | 
     sincronizar_vinculos(
         ctx.db, ServicoLocal, ctx.loja_id, {'local_id': local.id}, 'servico_id', {i: {} for i in servico_ids}
     )
-
-
-# --- Rótulos (antes de /{local_id}) -------------------------------------------------------------
-
-
-@router.get('/rotulos', summary='Como a loja chama os locais (Sala, Cadeira...)')
-def obter_rotulos(ctx: Leitura) -> RotulosSaida:
-    configuracao = configuracao_da_loja(ctx.db, ctx.loja_id)
-    return com_autor(ctx.db, ctx.loja_id, [RotulosSaida.model_validate(configuracao)])[0]
-
-
-@router.put('/rotulos', summary='Definir como a loja chama os locais (muda o menu e os textos do painel)')
-def definir_rotulos(dados: RotulosEntrada, ctx: Escrita) -> RotulosSaida:
-    configuracao = configuracao_da_loja(ctx.db, ctx.loja_id)
-    configuracao.rotulo_local = dados.rotulo_local
-    configuracao.rotulo_local_plural = dados.rotulo_local_plural
-    ctx.db.flush()
-    return com_autor(ctx.db, ctx.loja_id, [RotulosSaida.model_validate(configuracao)])[0]
 
 
 # --- Locais ------------------------------------------------------------------------------------

@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { App, Button, DatePicker, Popconfirm, Select, Tooltip } from 'antd'
 import { DeleteOutlined, DisconnectOutlined, EditOutlined, EyeOutlined, PlusOutlined } from '@ant-design/icons'
 import { useAcesso } from '../data/useAcesso.js'
-import { useFiltrosAgenda, useListaAgendamentos } from '../data/useAgendamentos.js'
+import { STATUS_EM_ABERTO, STATUS_FINAIS, useFiltrosAgenda, useListaAgendamentos } from '../data/useAgendamentos.js'
+import { statusAgendamento } from '../data/dominio.js'
 import { excluirAgendamento } from '../data/api/agendamentos.js'
 import { enviarData } from '../data/api/conversao.js'
 import { useTratarErro } from '../data/api/useTratarErro.js'
@@ -22,6 +23,9 @@ import EstadoVazio from '../components/base/EstadoVazio.jsx'
 
 const rotuloOpcao = (item) => (item.ativo === false ? `${item.nome} (inativo)` : item.nome)
 
+const opcoesSituacao = Object.entries(statusAgendamento).map(([value, s]) => ({ value, label: s.label }))
+const mesmasSituacoes = (a, b) => a.length === b.length && a.every((s) => b.includes(s))
+
 export default function Agendamentos() {
   const { agenda, moduloAtivo, loja } = useAcesso()
   const { message } = App.useApp()
@@ -29,12 +33,15 @@ export default function Agendamentos() {
   const [profissional, setProfissional] = useState(null)
   const [local, setLocal] = useState(null)
   const [periodo, setPeriodo] = useState(null)
+  // Abre com as situações finais (AGE-30): os em aberto ficam na Agenda. Vazio = todas.
+  const [situacoes, setSituacoes] = useState(STATUS_FINAIS)
   const [excluindoId, setExcluindoId] = useState(null)
   const painel = usePainel()
 
   const comLocais = moduloAtivo('locais')
   const rotulos = rotulosLocal(loja)
-  const filtrando = profissional || local || periodo
+  const situacaoPadrao = mesmasSituacoes(situacoes, STATUS_FINAIS)
+  const filtrando = !!(profissional || local || periodo) || !situacaoPadrao
   const filtros = useFiltrosAgenda({ ativo: agenda.verEquipe || comLocais })
 
   // Filtros e paginação no servidor (só os agendamentos que o usuário pode ver). Sem período, os mais
@@ -42,6 +49,7 @@ export default function Agendamentos() {
   const lista = useListaAgendamentos({
     funcionarioId: agenda.verEquipe ? (profissional ?? undefined) : undefined,
     localId: comLocais ? (local ?? undefined) : undefined,
+    status: situacoes,
     inicio: periodo?.[0] ? enviarData(periodo[0]) : undefined,
     fim: periodo?.[1] ? enviarData(periodo[1]) : undefined,
     ordem: periodo ? 'asc' : 'desc',
@@ -120,12 +128,15 @@ export default function Agendamentos() {
     },
   ].filter(Boolean)
 
+  // Limpar volta ao padrão da tela (as três finais), não a "todas"
   const limpar = () => {
     setProfissional(null)
     setLocal(null)
     setPeriodo(null)
+    setSituacoes(STATUS_FINAIS)
   }
 
+  const outrosFiltros = !!(profissional || local || periodo)
   const vazio = lista.erro ? (
     <EstadoVazio
       icone={<DisconnectOutlined />}
@@ -133,19 +144,34 @@ export default function Agendamentos() {
       descricao={lista.erro.mensagem}
       acao={<Button onClick={lista.recarregar}>Tentar de novo</Button>}
     />
-  ) : filtrando ? (
-    <EstadoVazio compacto titulo="Nenhum agendamento com esses filtros" acao={<Button onClick={limpar}>Limpar filtros</Button>} />
-  ) : (
+  ) : !outrosFiltros && situacoes.length === 0 ? (
     <EstadoVazio
       titulo="Nenhum agendamento ainda"
       acao={agenda.criar && <Button onClick={() => painel.abrir({})}>Agendar horário</Button>}
     />
+  ) : !filtrando ? (
+    <EstadoVazio
+      compacto
+      titulo="Nenhum atendimento finalizado ainda"
+      descricao="Concluídos, cancelados e faltas aparecem aqui. Os em aberto estão na Agenda."
+      acao={<Button onClick={() => setSituacoes([])}>Ver todas as situações</Button>}
+    />
+  ) : (
+    <EstadoVazio compacto titulo="Nenhum agendamento com esses filtros" acao={<Button onClick={limpar}>Limpar filtros</Button>} />
   )
+
+  // Salvo pelo painel numa situação fora do filtro: a linha não aparece na lista, então avisa onde está
+  const avisoSalvo = (a) => {
+    if (!situacoes.length || !a?.status || situacoes.includes(a.status)) return null
+    return STATUS_EM_ABERTO.includes(a.status)
+      ? 'Agendamento salvo. Ele está na Agenda: esta lista mostra só as situações do filtro.'
+      : 'Agendamento salvo. Ele não aparece nesta lista: a situação dele está fora do filtro.'
+  }
 
   return (
     <Pagina
       titulo="Agendamentos"
-      descricao="Todos os agendamentos em lista, para buscar por profissional, local ou período."
+      descricao="Atendimentos concluídos, cancelados e faltas. Os em aberto ficam na Agenda; mude a situação para ver todos."
       acoes={
         agenda.criar && (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => painel.abrir({})}>
@@ -181,6 +207,18 @@ export default function Agendamentos() {
               options={(filtros.locais ?? []).map((l) => ({ value: l.id, label: rotuloOpcao(l) }))}
             />
           )}
+          <Select
+            mode="multiple"
+            allowClear
+            className="filtro-situacao"
+            placeholder="Todas as situações"
+            aria-label="Situação"
+            value={situacoes}
+            onChange={setSituacoes}
+            maxTagCount="responsive"
+            showSearch={false}
+            options={opcoesSituacao}
+          />
           <DatePicker.RangePicker
             className="busca"
             format="DD/MM/YYYY"
@@ -211,6 +249,7 @@ export default function Agendamentos() {
         agendamento={painel.registro?.id ? painel.registro : null}
         onClose={painel.fechar}
         onSalvo={lista.recarregar}
+        avisoSalvo={avisoSalvo}
       />
     </Pagina>
   )

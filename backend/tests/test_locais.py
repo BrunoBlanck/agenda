@@ -1,4 +1,7 @@
-"""Locais e rótulos do menu: CRUD, permissões, módulo desligado e isolamento entre lojas."""
+"""Locais: CRUD, permissões, módulo desligado e isolamento entre lojas.
+
+Os rótulos do menu (como a loja chama os locais) saíram daqui: tests/test_rotulos_locais.py (CFG-07).
+"""
 
 from datetime import UTC, datetime, timedelta
 
@@ -7,7 +10,6 @@ from app.models.enums import StatusAgendamento
 from tests.fabricas import inserir, mudar_modulo, usuario_com
 
 URL = '/api/loja/locais'
-ROTULOS = '/api/loja/locais/rotulos'
 
 
 def test_crud_de_locais(cliente, lojas):
@@ -84,35 +86,13 @@ def test_servicos_vinculados_e_proximos_agendamentos(cliente, lojas, engine_dono
     assert cliente.get(f'{URL}/{sala["id"]}', headers=a.h_admin).json()['servicos'] == []
 
 
-def test_rotulos_do_menu(cliente, lojas):
-    a, _ = lojas
-    assert cliente.get(ROTULOS, headers=a.h_admin).json()['rotulo_local'] == 'Local'
-    novo = cliente.put(
-        ROTULOS, json={'rotulo_local': ' Sala ', 'rotulo_local_plural': 'Salas'}, headers=a.h_admin
-    )
-    assert novo.status_code == 200
-    assert novo.json()['rotulo_local'] == 'Sala'
-    assert novo.json()['atualizado_por_nome'] == 'Admin'
-    eu = cliente.get('/api/loja/eu', headers=a.h_prof).json()
-    assert (eu['loja']['rotulo_local'], eu['loja']['rotulo_local_plural']) == ('Sala', 'Salas')
-    vazio = cliente.put(ROTULOS, json={'rotulo_local': '', 'rotulo_local_plural': 'Salas'}, headers=a.h_admin)
-    assert vazio.status_code == 422
-
-
 def test_permissoes_e_modulo_desligado(cliente, lojas, engine_dono):
     a, _ = lojas
     sala = cliente.post(URL, json={'nome': 'Sala 1'}, headers=a.h_admin).json()
     # Recepção: leitura em locais
     assert cliente.get(URL, headers=a.h_recepcao).status_code == 200
-    assert cliente.get(ROTULOS, headers=a.h_recepcao).status_code == 200
     assert cliente.post(URL, json={'nome': 'X'}, headers=a.h_recepcao).status_code == 403
     assert cliente.put(f'{URL}/{sala["id"]}', json={'nome': 'X'}, headers=a.h_recepcao).status_code == 403
-    assert (
-        cliente.put(
-            ROTULOS, json={'rotulo_local': 'A', 'rotulo_local_plural': 'B'}, headers=a.h_recepcao
-        ).status_code
-        == 403
-    )
     # Profissional: nenhum
     assert cliente.get(URL, headers=a.h_prof).status_code == 403
     assert cliente.get(f'{URL}/{sala["id"]}', headers=a.h_prof).status_code == 403
@@ -135,8 +115,4 @@ def test_isolamento_entre_lojas(cliente, lojas):
     assert cliente.get(URL, headers=b.h_admin).json() == []
     # Mesmo nome em outra loja é permitido
     assert cliente.post(URL, json={'nome': 'Sala 1'}, headers=b.h_admin).status_code == 201
-    cliente.put(
-        ROTULOS, json={'rotulo_local': 'Cadeira', 'rotulo_local_plural': 'Cadeiras'}, headers=b.h_admin
-    )
-    assert cliente.get(ROTULOS, headers=a.h_admin).json()['rotulo_local'] == 'Local'
     assert cliente.get(f'{URL}/{sala_a["id"]}', headers=a.h_admin).json()['nome'] == 'Sala 1'

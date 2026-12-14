@@ -1,7 +1,12 @@
 """Agenda: visão do período (semana/mês/dia) com agendamentos, jornada e bloqueios."""
 
+from datetime import datetime, timedelta
+from uuid import UUID
+
+from app.models import Agendamento
+from app.models.enums import OrigemAgendamento, StatusAgendamento
 from tests.clinica import SEGUNDA
-from tests.fabricas import usuario_com
+from tests.fabricas import criar_funcionario, inserir, usuario_com
 
 URL = '/api/loja/agenda'
 AGENDAMENTOS = '/api/loja/agendamentos'
@@ -113,3 +118,94 @@ def test_isolamento_entre_lojas(cliente, lojas, clinica):
         URL, params={'inicio': SEGUNDA, 'funcionario_id': str(c.lt.prof.id)}, headers=b.h_admin
     )
     assert filtro_de_a.status_code == 404
+
+
+# --- AGE-31: filtro de situação (a Agenda mostra só os em aberto) -----------------------------------
+
+EM_ABERTO = ['pendente', 'agendado', 'confirmado']
+
+
+def _inserir_agendamento(engine, c, funcionario_id, hora, situacao, origem='painel'):
+    inicio = datetime.fromisoformat(f'{SEGUNDA}T{hora}:00-03:00')
+    return inserir(
+        engine,
+        Agendamento(
+            loja_id=c.lt.loja.id,
+            cliente_id=UUID(c.maria),
+            funcionario_id=funcionario_id,
+            inicio=inicio,
+            fim=inicio + timedelta(minutes=30),
+            status=StatusAgendamento(situacao),
+            origem=OrigemAgendamento(origem),
+            motivo_cancelamento='Desistiu' if situacao == 'cancelado' else None,
+        ),
+    ).id
+
+
+def test_filtro_de_situacao(cliente, clinica, engine_dono):
+    c = clinica
+    antigo = criar_funcionario(
+        engine_dono, c.lt.loja, c.lt.perfis['Profissional'], 'x@a.com', nome='Ex', ativo=False
+    )
+    ids = {
+        situacao: str(_inserir_agendamento(engine_dono, c, funcionario, hora, situacao, origem))
+        for situacao, funcionario, hora, origem in (
+            ('pendente', c.lt.prof.id, '08:00', 'site'),
+            ('agendado', c.lt.prof.id, '09:00', 'painel'),
+            ('confirmado', c.lt.admin.id, '09:00', 'painel'),
+            ('concluido', c.lt.prof.id, '10:00', 'painel'),
+            ('cancelado', c.lt.prof.id, '10:00', 'painel'),
+            ('nao_compareceu', antigo.id, '11:00', 'painel'),
+        )
+    }
+
+    def agenda(cab=c.lt.h_admin, **params):
+        resposta = cliente.get(URL, params={'inicio': SEGUNDA, **params}, headers=cab)
+        assert resposta.status_code == 200, resposta.json()
+        return resposta.json()
+
+    sem_filtro = agenda()  # ausente = todas (como antes)
+    assert {a['id'] for a in sem_filtro['agendamentos']} == set(ids.values())
+    em_aberto = agenda(status=EM_ABERTO)
+    assert {a['status'] for a in em_aberto['agendamentos']} == set(EM_ABERTO)  # pendente do site aparece
+    em_ordem = [a['id'] for a in em_aberto['agendamentos']]  # por início; o empate das 09:00 vai pelo id
+    assert em_ordem[0] == ids['pendente']
+    assert set(em_ordem[1:]) == {ids['agendado'], ids['confirmado']}
+    # Os profissionais vêm de todos os agendamentos do período (o inativo só tem uma falta), mais os ativos
+    assert [p['nome'] for p in em_aberto['profissionais']] == [p['nome'] for p in sem_filtro['profissionais']]
+    assert 'Ex' in {p['nome'] for p in em_aberto['profissionais']}
+    assert len(em_aberto['jornadas']) == len(sem_filtro['jornadas'])
+    finais = agenda(status=['concluido', 'cancelado', 'nao_compareceu'])
+    assert {a['id'] for a in finais['agendamentos']} == {
+        ids['concluido'],
+        ids['cancelado'],
+        ids['nao_compareceu'],
+    }
+    assert [a['id'] for a in agenda(status='cancelado')['agendamentos']] == [ids['cancelado']]
+
+    # Só Minha agenda: continua vendo só os próprios, com ou sem o filtro
+    do_prof = agenda(cab=c.lt.h_prof, status=EM_ABERTO)
+    assert [a['id'] for a in do_prof['agendamentos']] == [ids['pendente'], ids['agendado']]
+    assert [a['id'] for a in agenda(cab=c.lt.h_prof, status='confirmado')['agendamentos']] == []
+    assert [p['nome'] for p in do_prof['profissionais']] == ['Profissional']
+
+
+def test_situacao_invalida(cliente, clinica):
+    c = clinica
+    for url in (URL, AGENDAMENTOS):
+        resposta = cliente.get(
+            url, params={'inicio': SEGUNDA, 'status': ['agendado', 'x']}, headers=c.lt.h_admin
+        )
+        assert resposta.status_code == 422, url
+        assert resposta.json() == {
+            'detail': 'Verifique os dados informados.',
+            'erros': [{'campo': 'status', 'mensagem': 'Opção inválida.'}],
+        }
+
+
+def test_filtro_de_situacao_isolado_por_loja(cliente, lojas, clinica, engine_dono):
+    c = clinica
+    _, b = lojas
+    _inserir_agendamento(engine_dono, c, c.lt.prof.id, '09:00', 'agendado')
+    da_b = cliente.get(URL, params={'inicio': SEGUNDA, 'status': EM_ABERTO}, headers=b.h_admin).json()
+    assert da_b['agendamentos'] == []

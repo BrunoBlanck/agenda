@@ -6,10 +6,13 @@ deixavam a loja sem Administrador e duplicavam batidas de ponto.
 """
 
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import httpx
 from sqlalchemy import text
 
+from app.models import Agendamento, AgendamentoMaterial
+from app.models.enums import StatusAgendamento
 from tests.clinica import SEGUNDA
 from tests.concorrencia import rajada
 from tests.fabricas import cabecalho, cabecalho_superadmin, criar_funcionario, criar_superadmin, sessao
@@ -142,6 +145,87 @@ def test_atendimentos_com_os_mesmos_materiais_concluidos_ao_mesmo_tempo(
     assert {r.status_code for r in respostas} == {200}
     assert _luvas(engine_dono, clinica) == 10 - len(ids)
     assert _um(engine_dono, 'SELECT quantidade_atual FROM materiais WHERE id = :i', i=gaze) == 10 - len(ids)
+
+
+def _atendimentos_com(engine, c, material_id: str, n: int, usos: int) -> list[str]:
+    """``n`` atendimentos confirmados (um por hora) que usam ``usos`` do material."""
+    ids = []
+    with sessao(engine) as db:
+        for i in range(n):
+            inicio = datetime(2030, 1, 7, 12, tzinfo=UTC) + timedelta(hours=i)
+            ag = Agendamento(
+                loja_id=c.lt.loja.id,
+                cliente_id=UUID(c.maria),
+                funcionario_id=c.lt.prof.id,
+                inicio=inicio,
+                fim=inicio + timedelta(minutes=30),
+                status=StatusAgendamento.confirmado,
+            )
+            db.add(ag)
+            db.flush()
+            db.add(
+                AgendamentoMaterial(
+                    loja_id=c.lt.loja.id, agendamento_id=ag.id, material_id=UUID(material_id), quantidade=usos
+                )
+            )
+            ids.append(str(ag.id))
+    return ids
+
+
+def _po(cliente, h) -> str:
+    corpo = {'nome': 'Pó', 'usos_por_unidade': 5, 'quantidade_inicial': 10}
+    return cliente.post(f'{API}/materiais', json=corpo, headers=h).json()['id']
+
+
+def _material_usos(engine, material_id) -> tuple:
+    with engine.connect() as conexao:
+        sql = 'SELECT quantidade_atual, usos_consumidos FROM materiais WHERE id = :i'
+        return tuple(conexao.execute(text(sql), {'i': material_id}).one())
+
+
+def test_conclusoes_simultaneas_somam_os_usos_sem_perder_nenhum(cliente, clinica, engine_dono, servidor):
+    """MAT-11: o material fica travado durante a baixa; 12 usos com 5 por unidade = 2 un + 2 usos."""
+    c, h = clinica, clinica.lt.h_admin
+    po = _po(cliente, h)
+    ids = _atendimentos_com(engine_dono, c, po, 12, 1)
+
+    respostas = rajada(servidor, [('POST', f'{API}/agendamentos/{i}/pagamento', PIX, h) for i in ids])
+
+    assert {r.status_code for r in respostas} == {200}, [r.text for r in respostas]
+    assert _material_usos(engine_dono, po) == (8, 2)
+    with engine_dono.connect() as conexao:
+        saidas = conexao.execute(
+            text(
+                'SELECT usos, quantidade FROM movimentacoes_estoque'
+                " WHERE material_id = :i AND tipo = 'saida_atendimento' ORDER BY criado_em, id"
+            ),
+            {'i': po},
+        ).all()
+    assert len(saidas) == 12
+    assert {s.usos for s in saidas} == {-1}
+    assert sorted(s.quantidade for s in saidas) == [-1, -1] + [0] * 10  # duas unidades fechadas
+
+
+def test_reaberturas_simultaneas_de_contagem_anterior_nao_devolvem_a_mais(
+    cliente, clinica, engine_dono, servidor
+):
+    """MAT-14: A e C fecharam uma unidade cada, mas reabrir Z (na mesma contagem) já devolveu uma. Depois de
+    mudar os usos, reabrir A e C ao mesmo tempo devolve só a unidade que falta (o limite é da contagem)."""
+    c, h = clinica, clinica.lt.h_admin
+    po = _po(cliente, h)
+    z, a, b, d = _atendimentos_com(engine_dono, c, po, 4, 3)
+    for ag in (z, a, b, d):  # Z: 3; A: fecha (1); B: 4; D: fecha (2)
+        assert cliente.post(f'{API}/agendamentos/{ag}/pagamento', json=PIX, headers=h).status_code == 200
+    reabrir = {'status': 'confirmado'}
+    assert cliente.post(f'{API}/agendamentos/{z}/status', json=reabrir, headers=h).status_code == 200
+    assert _material_usos(engine_dono, po) == (9, 4)
+    corpo = {'nome': 'Pó', 'usos_por_unidade': 4}
+    assert cliente.put(f'{API}/materiais/{po}', json=corpo, headers=h).status_code == 200
+
+    respostas = rajada(servidor, [('POST', f'{API}/agendamentos/{i}/status', reabrir, h) for i in (a, d)])
+
+    assert {r.status_code for r in respostas} == {200}, [r.text for r in respostas]
+    assert _material_usos(engine_dono, po) == (10, 0)
 
 
 # --- A3: último Administrador ativo ---------------------------------------------------------------

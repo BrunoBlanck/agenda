@@ -51,7 +51,7 @@ from app.services.comum import (
     sincronizar_vinculos,
 )
 from app.services.disponibilidade import mensagem_indisponivel
-from app.services.estoque import baixar_materiais, estornar_materiais
+from app.services.estoque import baixar_materiais, conferir_quantidades, estornar_materiais
 from app.services.notificacoes import (
     LojaAviso,
     avisar_criado_no_painel,
@@ -423,6 +423,7 @@ def ajustar_materiais(ctx: ContextoLoja, ag: Agendamento, itens: dict[UUID, dict
     )
     if len(encontrados) != len(itens):
         raise invalido('Material não encontrado.')
+    conferir_quantidades(ctx.db, ctx.loja_id, {i: extra['quantidade'] for i, extra in itens.items()})
     sincronizar_vinculos(
         ctx.db, AgendamentoMaterial, ctx.loja_id, {'agendamento_id': ag.id}, 'material_id', itens
     )
@@ -476,6 +477,7 @@ def descrever(
                     nome=material.nome,
                     unidade=material.unidade,
                     quantidade=quantidade,
+                    usos_por_unidade=material.usos_por_unidade,
                 )
             )
     pagamentos = pagamentos_ativos(ctx, [a.id for a in agendamentos if a.status == S.concluido])

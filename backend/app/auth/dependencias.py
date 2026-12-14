@@ -22,7 +22,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth.catalogo import RECURSOS
+from app.auth.catalogo import MODULOS, RECURSOS
 from app.auth.tokens import DadosToken, TipoUsuario, TokenInvalido, ler_token
 from app.db import definir_contexto, sessao
 from app.models import Funcionario, Loja, Perfil, SuperadminUsuario
@@ -135,25 +135,37 @@ def obter_contexto_loja(
 ContextoLojaDep = Annotated[ContextoLoja, Depends(obter_contexto_loja)]
 
 
+MSG_MODULO_INATIVO = 'Este módulo não está ativo na sua loja.'
+
+
 def exigir(
-    recursos: str | Sequence[str], nivel: NivelAcesso | str = NivelAcesso.leitura
+    recursos: str | Sequence[str],
+    nivel: NivelAcesso | str = NivelAcesso.leitura,
+    *,
+    modulo: str | None = None,
 ) -> Callable[..., ContextoLoja]:
     """Dependência que exige ``nivel`` em pelo menos um dos ``recursos``.
 
     Ex.: ``ctx: ContextoLoja = Depends(exigir('clientes', 'escrita'))`` ou
     ``Depends(exigir(('agenda_propria', 'agenda_equipe')))``. Responde 403 com mensagem em português.
+    ``modulo``: exige também esse módulo ligado (depois do nível), para dados de um módulo que ficam
+    num recurso de outro (ex.: os rótulos dos locais em Dados da loja, CFG-07).
     """
     codigos = (recursos,) if isinstance(recursos, str) else tuple(recursos)
     desconhecidos = [c for c in codigos if c not in RECURSOS]
     if not codigos or desconhecidos:
         raise ValueError(f'Recurso desconhecido em exigir(): {desconhecidos}')
+    if modulo is not None and modulo not in MODULOS:
+        raise ValueError(f'Módulo desconhecido em exigir(): {modulo}')
     minimo = NivelAcesso(nivel)
 
     def dependencia(ctx: ContextoLojaDep) -> ContextoLoja:
         if any(ctx.pode(c, minimo) for c in codigos):
+            if modulo is not None and not ctx.acesso.modulo_ativo(modulo):
+                raise HTTPException(status.HTTP_403_FORBIDDEN, MSG_MODULO_INATIVO)
             return ctx
         if not any(ctx.acesso.modulo_ativo(RECURSOS[c]) for c in codigos):
-            raise HTTPException(status.HTTP_403_FORBIDDEN, 'Este módulo não está ativo na sua loja.')
+            raise HTTPException(status.HTTP_403_FORBIDDEN, MSG_MODULO_INATIVO)
         if minimo == NivelAcesso.escrita and any(ctx.pode(c) for c in codigos):
             raise HTTPException(status.HTTP_403_FORBIDDEN, 'Você só tem permissão de leitura aqui.')
         raise HTTPException(status.HTTP_403_FORBIDDEN, 'Você não tem permissão para acessar esta área.')

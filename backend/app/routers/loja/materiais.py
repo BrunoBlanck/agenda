@@ -51,6 +51,7 @@ def _materiais(ctx: ContextoLoja, materiais: list[Material]) -> list[MaterialSai
         item = MaterialSaida.model_validate(m)
         item.categoria_nome = categorias.get(m.categoria_id) if m.categoria_id else None
         item.repor = m.quantidade_atual < m.estoque_minimo
+        item.usos_restantes = m.usos_por_unidade - m.usos_consumidos if m.usos_por_unidade > 1 else None
         saida.append(item)
     return com_autor(ctx.db, ctx.loja_id, saida)
 
@@ -165,10 +166,14 @@ def criar(dados: MaterialNovo, ctx: Escrita) -> MaterialSaida:
 
 @router.put('/materiais/{material_id}', summary='Editar material (o estoque muda por movimentação)')
 def editar(material_id: UUID, dados: MaterialEdicao, ctx: Escrita) -> MaterialSaida:
+    """Mudar ``usos_por_unidade`` zera a contagem da unidade em uso (trigger, MAT-13), sem movimentação.
+    Ausente, mantém o valor atual."""
     material = buscar(ctx.db, Material, ctx.loja_id, material_id, MSG_404)
     _validar_categoria(ctx, dados.categoria_id)
-    for campo, valor in dados.model_dump().items():
-        setattr(material, campo, valor)
+    mantidos = set() if 'usos_por_unidade' in dados.model_fields_set else {'usos_por_unidade'}
+    for campo, valor in dados.model_dump(exclude=mantidos).items():
+        if getattr(material, campo) != valor:
+            setattr(material, campo, valor)
     ctx.db.flush()
     return _materiais(ctx, [material])[0]
 

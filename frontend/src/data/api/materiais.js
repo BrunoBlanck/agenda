@@ -8,6 +8,15 @@ import { apontarCampo, conflitoNoCampo, lerControle, lerMomentoNaLoja } from './
 
 const lista = (v) => (Array.isArray(v) ? v : [])
 
+// Inteiro vindo da API (usos, MAT-09): fora do formato vale `padrao`
+const lerInteiro = (v, padrao) => {
+  const n = lerNumero(v)
+  return Number.isInteger(n) ? n : padrao
+}
+
+/** Quantos usos uma unidade rende (MAT-09): inteiro >= 1; ausente ou inválido = 1 (contado em unidades). */
+export const lerUsosPorUnidade = (v) => Math.max(1, lerInteiro(v, 1))
+
 export const converterMaterial = (m, fuso) => ({
   id: m.id,
   nome: m.nome ?? '',
@@ -19,6 +28,10 @@ export const converterMaterial = (m, fuso) => ({
   ativo: m.ativo !== false,
   // Abaixo do mínimo (calculado pela API)
   repor: m.repor === true,
+  // Usos por unidade (MAT-09, MAT-11). usosRestantes = null quando a unidade não rende usos (usosPorUnidade = 1)
+  usosPorUnidade: lerUsosPorUnidade(m.usos_por_unidade),
+  usosConsumidos: Math.max(0, lerInteiro(m.usos_consumidos, 0)),
+  usosRestantes: lerInteiro(m.usos_restantes, null),
   ...lerControle(m, fuso),
 })
 
@@ -28,11 +41,13 @@ const corpoMaterial = (v, novo) => ({
   unidade: textoOuNulo(v.unidade) ?? 'un',
   estoque_minimo: enviarNumero(v.minimo) ?? 0,
   ativo: v.ativo ?? true,
+  // Sem valor no formulário não vai: no cadastro a API usa 1; na edição mantém o atual
+  ...(v.usosPorUnidade != null && v.usosPorUnidade !== '' && { usos_por_unidade: Number(v.usosPorUnidade) }),
   ...(novo && { quantidade_inicial: enviarNumero(v.quantidadeInicial) ?? 0 }),
 })
 
 // Nomes da API que mudam na tela (categoria_id e quantidade_inicial convertem sozinhos)
-export const MAPA_ERROS_MATERIAL = { estoque_minimo: 'minimo' }
+export const MAPA_ERROS_MATERIAL = { estoque_minimo: 'minimo', usos_por_unidade: 'usosPorUnidade' }
 
 // 409 de unicidade (backend/app/erros.py, materiais_nome_uk e categorias_material_nome_uk): ao lado do campo
 const CONFLITO_MATERIAL = [['material com este nome', 'nome']]
@@ -88,6 +103,9 @@ export const converterMovimentacao = (m, fuso) => ({
   tipo: m.tipo ?? null,
   // Com sinal: negativa = saiu do estoque
   quantidade: lerNumero(m.quantidade) ?? 0,
+  // Movimentação de atendimento em usos (MAT-11, MAT-12): negativo = gastos, positivo = devolvidos no estorno;
+  // null = em unidades. Com usos, quantidade = unidades que saíram/voltaram (pode ser 0)
+  usos: lerInteiro(m.usos, null) || null,
   agendamentoId: m.agendamento_id ?? null,
   motivo: m.motivo ?? null,
   quem: m.funcionario_nome ?? m.atualizado_por_nome ?? null,

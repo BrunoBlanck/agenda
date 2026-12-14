@@ -1,6 +1,7 @@
 import { api } from './cliente.js'
 import { enviarNumero, lerNumero, textoOuNulo } from './conversao.js'
 import { apontarCampo, conflitoNoCampo, lerControle } from './registro.js'
+import { lerUsosPorUnidade } from './materiais.js'
 
 // Serviços (/api/loja/servicos). Recurso: servicos (módulo Serviços).
 // Os vínculos (profissionais, locais e materiais) vêm com o nome junto: a tela não precisa de outras listas.
@@ -24,6 +25,8 @@ export const converterServico = (s, fuso) => ({
     nome: m.nome ?? '—',
     unidade: m.unidade ?? '',
     quantidade: lerNumero(m.quantidade),
+    // 1 = quantidade em unidades; > 1 = em usos (MAT-10)
+    usosPorUnidade: lerUsosPorUnidade(m.usos_por_unidade),
   })),
   ...lerControle(s, fuso),
 })
@@ -81,6 +84,13 @@ export async function obterOpcoesServico(sinal) {
     profissionais: lista(d?.profissionais).map((p) => ({ id: p.id, nome: p.nome ?? '—' })),
     locais: d?.locais == null ? null : lista(d.locais).map((l) => ({ id: l.id, nome: l.nome ?? '—', tipo: l.tipo })),
     materiais:
-      d?.materiais == null ? null : lista(d.materiais).map((m) => ({ id: m.id, nome: m.nome ?? '—', unidade: m.unidade ?? '' })),
+      d?.materiais == null
+        ? null
+        : lista(d.materiais).map((m) => ({
+            id: m.id,
+            nome: m.nome ?? '—',
+            unidade: m.unidade ?? '',
+            usosPorUnidade: lerUsosPorUnidade(m.usos_por_unidade),
+          })),
   }
 }

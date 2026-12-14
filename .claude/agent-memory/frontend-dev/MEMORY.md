@@ -5,3 +5,4 @@
 - [integracao-superadmin](integracao-superadmin.md) — Armadilhas confirmadas da API do SUPERADMIN e do back-end em geral (datas em UTC "Z", ruído de login na auditoria, senha provisória)
 - [verificacao-navegador](verificacao-navegador.md) — Como verificar telas no navegador sem o MCP do Playwright (playwright-core no scratchpad + chromium já instalado) e armadilhas de seletor no antd 6
 - [Verificação no navegador](verificacao-playwright.md) — playwright-core + Chromium local, token injetado no sessionStorage, nível forjado no /eu
+- [verificacao-mcp-playwright](verificacao-mcp-playwright.md) — MCP do Playwright (2026-12-14), loja dom-bigode na 5174, materiais copiados na criação do agendamento, pagamento com form sujo

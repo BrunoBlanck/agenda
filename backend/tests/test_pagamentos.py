@@ -96,7 +96,9 @@ def test_recepcao_registra_pagamento_e_conclui_com_baixa(cliente, clinica, engin
     corpo = resposta.json()
     assert corpo['status'] == 'concluido'
     assert corpo['preco'] == 200  # o preço do agendamento não muda (AGE-27)
-    assert corpo['materiais'] == [{'material_id': c.luvas, 'nome': 'Luvas', 'unidade': 'un', 'quantidade': 2}]
+    assert corpo['materiais'] == [
+        {'material_id': c.luvas, 'nome': 'Luvas', 'unidade': 'un', 'quantidade': 2, 'usos_por_unidade': 1}
+    ]
     pagamento = corpo['pagamento']
     assert set(pagamento) == {'id', 'forma', 'valor', 'pago_em', 'registrado_por_nome'}
     assert (pagamento['forma'], pagamento['valor'], pagamento['registrado_por_nome']) == (

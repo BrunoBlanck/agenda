@@ -36,7 +36,7 @@ confirmado -> concluido  | cancelado | nao_compareceu
 `agendado` não vai direto para `concluido`.
 - **AGE-18** `concluido`, `cancelado` e `nao_compareceu` são **finais**. Só o Administrador (`acesso_total`) reabre, para `agendado` ou `confirmado`.
 - **AGE-19** `cancelado` exige `motivo_cancelamento` (recusar pedido do site também).
-- **AGE-20** Ir para `concluido` dá **baixa** nos materiais (`saida_atendimento`, na mesma transação), só com o módulo Materiais ativo. Reabrir um concluído gera **estorno** (`ajuste` positivo, motivo "Estorno: atendimento reaberto"). Concluir de novo gera nova saída.
+- **AGE-20** Ir para `concluido` dá **baixa** nos materiais (`saida_atendimento`, na mesma transação), só com o módulo Materiais ativo. Reabrir um concluído gera **estorno** (`ajuste` positivo, motivo "Estorno: atendimento reaberto"). Concluir de novo gera nova saída. Material com usos por unidade: baixa e estorno em **usos** (MAT-11, MAT-12).
 - **AGE-21** Agendamento final não é editado (reabra antes). **Concluído não é excluído.**
 
 ## Visibilidade
@@ -48,3 +48,5 @@ confirmado -> concluido  | cancelado | nao_compareceu
 - **AGE-27** Pagamento em `agendamento_pagamentos` (migração 0009): `forma` (`credito`, `debito`, `dinheiro`, `pix`), `valor` decimal(10,2) de 0 a 99 999 999,99 (zero = cortesia; a tela preenche com o `preco`, que não muda), `pago_em`, `criado_por`. **Um pagamento ativo por agendamento** (índice único parcial; provisório).
 - **AGE-28** Reabrir um concluído (só Administrador) exclui logicamente o pagamento ativo, junto com o estorno de materiais. Concluir de novo exige novo pagamento.
 - **AGE-29** Concluídos antigos sem pagamento continuam válidos (`pagamento = null`): painel mostra "Pagamento não registrado", site mostra só "Concluído".
+- **AGE-30** (2026-12-14) A lista **Agendamentos** tem filtro de **Situação** (várias de uma vez, `GET /agendamentos?status=` repetível). Abre com as situações **finais** marcadas (Concluído, Cancelado, Não compareceu); filtro vazio = todas.
+- **AGE-31** (2026-12-14) A **Agenda** (semana, mês e painel do dia) mostra só os agendamentos **em aberto** (`pendente`, `agendado`, `confirmado`), pedidos com `GET /agenda?status=` (ausente = todas). Os finais ficam na lista Agendamentos. O conflito de horário não muda (AGE-07: concluído continua ocupando o horário).

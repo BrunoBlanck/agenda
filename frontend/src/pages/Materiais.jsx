@@ -25,9 +25,29 @@ import { useCategoriasMaterial, useEstoqueMaterial, useMateriais } from '../data
 import { MAPA_ERROS_MATERIAL } from '../data/api/materiais.js'
 import { useTratarErro } from '../data/api/useTratarErro.js'
 import { dataHoraBR, plural } from '../utils/formatos.js'
+import { contaUsos, palavraUsos, usosPorUnidade } from '../utils/materiais.js'
 
 const numero = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 })
 const quantidadeTexto = (q, unidade) => (q == null ? '—' : `${numero.format(q)} ${unidade ?? ''}`.trim())
+const comSinal = (n) => `${n > 0 ? '+' : ''}${numero.format(n)}`
+
+// Unidade em uso de um material que rende vários usos (MAT-09, MAT-11). Ausente na API = 0 gastos.
+const usosGastos = (m) => Math.max(0, Number(m?.usosConsumidos) || 0)
+const usosQueRestam = (m) => m?.usosRestantes ?? usosPorUnidade(m) - usosGastos(m)
+
+/** Linha de apoio da lista: "em uso: 38 de 50 usos" ou "rende 50 usos" (sem unidade aberta). */
+function usoDaUnidade(m) {
+  if (!contaUsos(m)) return null
+  const total = numero.format(usosPorUnidade(m))
+  return usosGastos(m) > 0 ? `em uso: ${numero.format(usosQueRestam(m))} de ${total} usos` : `rende ${total} usos`
+}
+
+/** Quantidade de uma movimentação: "-1 uso", "+1 uso" (estorno) ou "-1 uso · -1 un" quando fechou a unidade. */
+function quantidadeMovimentacao(mov, unidade) {
+  if (mov.usos == null) return comSinal(mov.quantidade)
+  const usos = `${comSinal(mov.usos)} ${palavraUsos(mov.usos)}`
+  return mov.quantidade ? `${usos} · ${comSinal(mov.quantidade)} ${unidade || 'un'}` : usos
+}
 
 function EtiquetaEstoque({ repor }) {
   return repor ? (
@@ -56,11 +76,55 @@ const ajudaQuantidade = {
   perda: 'Quanto foi perdido (vencido, quebrado). Sai do estoque.',
 }
 
+// "Rende quantos usos" (MAT-09). Mudar o valor de um material com a unidade em uso zera a contagem
+// (MAT-13): avisa antes de salvar, sem impedir.
+function CampoUsosPorUnidade({ registro }) {
+  const recomecaContagem = (valor) =>
+    !!registro?.id && usosGastos(registro) > 0 && valor != null && Number(valor) !== usosPorUnidade(registro)
+
+  return (
+    <Form.Item noStyle shouldUpdate={(a, b) => a.usosPorUnidade !== b.usosPorUnidade}>
+      {({ getFieldValue }) => {
+        const valor = getFieldValue('usosPorUnidade')
+        return (
+          <Form.Item
+            name="usosPorUnidade"
+            label="Rende quantos usos"
+            rules={[
+              { required: true, message: 'Informe um número inteiro de 1 a 10000.' },
+              { type: 'integer', min: 1, max: 10000, message: 'Informe um número inteiro de 1 a 10000.' },
+            ]}
+            extra={
+              <>
+                Quantos atendimentos uma unidade rende. Ex.: 1 espuma de barbear rende 50 barbas. Deixe 1 se cada
+                atendimento gasta a unidade inteira.
+                {recomecaContagem(valor) && (
+                  <span className="aviso-campo" role="status">
+                    Ao salvar, a contagem da unidade em uso recomeça.
+                  </span>
+                )}
+              </>
+            }
+          >
+            <InputNumber
+              min={1}
+              max={10000}
+              precision={0}
+              suffix={palavraUsos(Number(valor) || 0)}
+              className="campo-quantidade"
+            />
+          </Form.Item>
+        )
+      }}
+    </Form.Item>
+  )
+}
+
 // ---------------------------------------------------------------------------------------------
 // Estoque de um material: lançar entrada, ajuste ou perda e ver o histórico
 // ---------------------------------------------------------------------------------------------
 
-function LancarMovimentacao({ lancar, unidade }) {
+function LancarMovimentacao({ lancar, unidade, emUsos }) {
   const [form] = Form.useForm()
   const { message } = App.useApp()
   const tratarErro = useTratarErro()
@@ -128,6 +192,10 @@ function LancarMovimentacao({ lancar, unidade }) {
           </Form.Item>
         </Col>
       </Row>
+      {/* Os usos só mudam com os atendimentos (MAT-13) */}
+      {emUsos && (
+        <p className="texto-apoio nota-lancamento">Entradas, ajustes e perdas são lançados em unidades ({unidade || 'un'}).</p>
+      )}
       <Button type="primary" htmlType="submit" loading={enviando}>
         Lançar {tiposMovimentacao[tipo]?.label.toLowerCase()}
       </Button>
@@ -141,6 +209,7 @@ function PainelEstoque({ painel, somenteLeitura, aoLancar }) {
   // Enquanto o material atualizado não chega, mostra o que a lista já tinha
   const material = estoque.material ?? registro
   const mov = estoque.movimentacoes
+  const emUsos = contaUsos(material)
 
   const colunas = [
     { title: 'Quando', dataIndex: 'quando', render: dataHoraBR },
@@ -157,7 +226,7 @@ function PainelEstoque({ painel, somenteLeitura, aoLancar }) {
       title: 'Quantidade',
       dataIndex: 'quantidade',
       align: 'right',
-      render: (q) => `${q > 0 ? '+' : ''}${numero.format(q)}`,
+      render: (_, mov) => <span className="numeros">{quantidadeMovimentacao(mov, material?.unidade)}</span>,
     },
     { title: 'Motivo', dataIndex: 'motivo', render: (m) => m || <span className="texto-apoio">—</span> },
     { title: 'Por', dataIndex: 'quem', render: (q) => q || <span className="texto-apoio">—</span> },
@@ -195,12 +264,24 @@ function PainelEstoque({ painel, somenteLeitura, aoLancar }) {
               <EtiquetaEstoque repor={material?.repor} />
             </Descriptions.Item>
             <Descriptions.Item label="Categoria">{material?.categoriaNome ?? 'Sem categoria'}</Descriptions.Item>
+            {emUsos && (
+              <Descriptions.Item label="Rende">
+                {numero.format(usosPorUnidade(material))} usos por {material?.unidade || 'unidade'}
+              </Descriptions.Item>
+            )}
+            {emUsos && (
+              <Descriptions.Item label="Unidade em uso">
+                {usosGastos(material) > 0
+                  ? `${numero.format(usosQueRestam(material))} de ${numero.format(usosPorUnidade(material))} usos restantes`
+                  : 'Nenhuma aberta'}
+              </Descriptions.Item>
+            )}
           </Descriptions>
 
           {!somenteLeitura && (
             <section>
               <h3 className="grupo-formulario">Lançar no estoque</h3>
-              <LancarMovimentacao key={registro?.id} lancar={estoque.lancar} unidade={material?.unidade} />
+              <LancarMovimentacao key={registro?.id} lancar={estoque.lancar} unidade={material?.unidade} emUsos={emUsos} />
             </section>
           )}
 
@@ -412,13 +493,23 @@ export default function Materiais() {
       title: 'Em estoque',
       dataIndex: 'quantidade',
       align: 'right',
-      render: (q, r) => (
-        <Tooltip title="Ver estoque e lançar movimentação" rootClassName="dica-icone">
-          <Button type="link" size="small" icon={<HistoryOutlined />} iconPlacement="end" onClick={() => estoque.abrir(r)}>
-            {quantidadeTexto(q, r.unidade)}
-          </Button>
-        </Tooltip>
-      ),
+      render: (q, r) => {
+        const uso = usoDaUnidade(r)
+        const botao = (
+          <Tooltip title="Ver estoque e lançar movimentação" rootClassName="dica-icone">
+            <Button type="link" size="small" icon={<HistoryOutlined />} iconPlacement="end" onClick={() => estoque.abrir(r)}>
+              {quantidadeTexto(q, r.unidade)}
+            </Button>
+          </Tooltip>
+        )
+        if (!uso) return botao
+        return (
+          <span className="estoque-celula">
+            {botao}
+            <span className="texto-apoio numeros">{uso}</span>
+          </span>
+        )
+      },
     },
     { title: 'Mínimo', dataIndex: 'minimo', align: 'right', render: (q, r) => quantidadeTexto(q, r.unidade) },
     {
@@ -452,11 +543,18 @@ export default function Materiais() {
         titulo="Materiais"
         descricao="Estoque da loja. Abaixo do mínimo, o material aparece como Repor aqui e no Início."
         item="material"
-        lista={materiais}
+        // Sem o campo vindo da API, o material abre com 1 uso por unidade (como antes)
+        lista={{
+          ...materiais,
+          carregarRegistro: async (registro) => {
+            const m = await materiais.carregarRegistro(registro)
+            return { ...m, usosPorUnidade: usosPorUnidade(m) }
+          },
+        }}
         colunas={colunas}
         somenteLeitura={somenteLeitura}
         mapaErros={MAPA_ERROS_MATERIAL}
-        valoresNovo={{ unidade: 'un', quantidadeInicial: 0, minimo: 0, ativo: true }}
+        valoresNovo={{ unidade: 'un', quantidadeInicial: 0, minimo: 0, usosPorUnidade: 1, ativo: true }}
         textoExcluir="Ele sai das listas, mas o histórico do estoque continua. Material usado em serviços não pode ser excluído: inative-o."
         larguraTabela={900}
         iconeRegistro={() => <InboxOutlined />}
@@ -494,7 +592,7 @@ export default function Materiais() {
             )}
           </Secao>
         }
-        campos={
+        campos={(registro) => (
           <>
             <h3 className="grupo-formulario">Material</h3>
             <Form.Item name="nome" label="Nome" rules={[{ required: true, whitespace: true, message: 'Informe o nome' }]}>
@@ -540,6 +638,7 @@ export default function Materiais() {
                 </Form.Item>
               </Col>
             </Row>
+            <CampoUsosPorUnidade registro={registro} />
             <Form.Item
               name="ativo"
               label="Ativo"
@@ -549,7 +648,7 @@ export default function Materiais() {
               <Switch />
             </Form.Item>
           </>
-        }
+        )}
       />
       <PainelEstoque painel={estoque} somenteLeitura={somenteLeitura} aoLancar={materiais.recarregar} />
       <PainelCategorias aberto={verCategorias} fechar={() => setVerCategorias(false)} categorias={categorias} somenteLeitura={somenteLeitura} />

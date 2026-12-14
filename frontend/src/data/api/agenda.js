@@ -9,10 +9,19 @@ const lista = (v) => (Array.isArray(v) ? v : [])
 // Hora de parede da loja, sem fuso ("AAAA-MM-DDTHH:mm:ss"): dayjs lê no fuso do navegador sem deslocar
 const momento = (iso) => lerDataHora(iso)?.format('YYYY-MM-DDTHH:mm:ss') ?? null
 
-/** { inicio, fim, funcionarioId } (datas dayjs ou "AAAA-MM-DD"; até 62 dias). */
-export async function carregarAgenda({ inicio, fim, funcionarioId }, sinal) {
+/**
+ * { inicio, fim, funcionarioId, status } (datas dayjs ou "AAAA-MM-DD"; até 62 dias).
+ * status: string[] de situações (vai repetido na query: ?status=pendente&status=agendado; AGE-31);
+ * ausente ou vazio = todas. Filtra só os agendamentos: profissionais, jornadas e bloqueios não mudam.
+ */
+export async function carregarAgenda({ inicio, fim, funcionarioId, status }, sinal) {
   const dados = await api.loja.get('/agenda', {
-    query: { inicio: enviarData(inicio), fim: enviarData(fim), funcionario_id: funcionarioId },
+    query: {
+      inicio: enviarData(inicio),
+      fim: enviarData(fim),
+      funcionario_id: funcionarioId,
+      status: Array.isArray(status) && status.length ? status : undefined,
+    },
     sinal,
   })
   return {

@@ -316,6 +316,8 @@ def rotulos(db: Session, loja_id: UUID | None, registros: Sequence[Auditoria], z
                 rotulo = linha.get('titulo')
             case 'movimentacoes_estoque':
                 rotulo = f'{linha.get("tipo", "")} {linha.get("quantidade", "")}'.strip()
+                if linha.get('usos') is not None:  # MAT-11: movimentação contada em usos
+                    rotulo = f'{rotulo} ({linha["usos"]} usos)'
             case _:
                 rotulo = linha.get('nome_fantasia') or linha.get('nome') or linha.get('email')
         saida.append(rotulo or f'#{r.registro_id}')

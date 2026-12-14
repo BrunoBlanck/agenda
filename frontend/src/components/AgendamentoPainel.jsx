@@ -25,6 +25,7 @@ import {
   useDisponibilidade,
 } from '../data/useAgendamentos.js'
 import { horaCurta, nomeCompleto } from '../utils/formatos.js'
+import { contaUsos, quantidadeMaterial, regraQuantidadeInteira, sufixoQuantidade } from '../utils/materiais.js'
 import PainelFormulario from './base/PainelFormulario.jsx'
 import { usePainel } from './base/usePainel.js'
 import Etiqueta from './base/Etiqueta.jsx'
@@ -90,9 +91,10 @@ function valoresDe(a) {
 
 // Painel para criar/editar um agendamento. `agendamento` = null cria um novo.
 // onSalvo(agendamento | undefined): a tela recarrega a lista do servidor (também após 404).
+// avisoSalvo(agendamento) → texto | null: troca a mensagem de "salvo" (ex.: a lista não vai mostrá-lo).
 // O cabeçalho mostra o cliente assim que ele é escolhido. O histórico do cliente abre no lugar
 // do agendamento (fecha um, abre o outro), nunca por cima.
-export default function AgendamentoPainel({ open, onClose, agendamento, dataInicial, horaInicial, onSalvo }) {
+export default function AgendamentoPainel({ open, onClose, agendamento, dataInicial, horaInicial, onSalvo, avisoSalvo }) {
   const { usuario, perfil, loja, moduloAtivo, agenda } = useAcesso()
   const { message } = App.useApp()
   const tratarErro = useTratarErro()
@@ -233,18 +235,31 @@ export default function AgendamentoPainel({ open, onClose, agendamento, dataInic
   const servicoMudou = editando && (valores.servicoId ?? null) !== (original?.servicoId ?? null)
   const baseMateriais = original?.materiais ?? null // null = ainda não veio do detalhe
   const materiaisEditaveis = !somenteLeitura && !finalizado && !servicoMudou && baseMateriais != null
+  // usosPorUnidade diz se a quantidade é em unidades (1) ou em usos (> 1); ausente = 1 (MAT-10)
   const catalogo = new Map([
     ...(baseMateriais ?? []).map((m) => [m.materialId, m]),
-    ...(apoio?.materiais ?? []).map((m) => [m.id, { materialId: m.id, nome: m.nome, unidade: m.unidade }]),
+    ...(apoio?.materiais ?? []).map((m) => [
+      m.id,
+      {
+        materialId: m.id,
+        nome: m.nome,
+        unidade: m.unidade,
+        usosPorUnidade: m.usosPorUnidade ?? baseMateriais?.find((b) => b.materialId === m.id)?.usosPorUnidade,
+      },
+    ]),
   ])
   const usados = new Set((valores.materiais ?? []).map((m) => m?.materialId))
   const paraAdicionar = (apoio?.materiais ?? []).filter((m) => !usados.has(m.id))
 
+  // Serviço escolhido num agendamento novo: o que ele gasta, em unidades ou usos ("1 uso de Espuma de barbear")
   const resumoMateriais =
     comMateriais &&
     !editando &&
     servico?.materiais
-      ?.map((m) => `${m.quantidade} ${m.unidade} de ${m.nome}`.replace(/\s+/g, ' ').trim())
+      ?.map((m) => {
+        const material = m.usosPorUnidade != null ? m : { ...m, usosPorUnidade: catalogo.get(m.materialId)?.usosPorUnidade }
+        return `${quantidadeMaterial(m.quantidade, material)} de ${m.nome}`
+      })
       .join(', ')
 
   // Serviço preenche duração e preço; local e profissional são mantidos se continuarem válidos
@@ -291,9 +306,10 @@ export default function AgendamentoPainel({ open, onClose, agendamento, dataInic
     setSalvando(true)
     try {
       let resultado
+      let textoSalvo
       if (!editando) {
         resultado = await criarAgendamento(dados)
-        message.success(`Agendado para ${inicio.format('DD/MM')} às ${horaCurta(inicio.format('HH:mm'))}.`)
+        textoSalvo = `Agendado para ${inicio.format('DD/MM')} às ${horaCurta(inicio.format('HH:mm'))}.`
       } else {
         const id = agendamento.id
         const statusMudou = campos.status !== statusOriginal
@@ -322,8 +338,11 @@ export default function AgendamentoPainel({ open, onClose, agendamento, dataInic
         } else if (statusMudou) {
           resultado = await mudarStatusAgendamento(id, campos.status, campos.motivoCancelamento)
         }
-        message.success(resultado ? 'Agendamento salvo.' : 'Nada foi alterado.')
+        textoSalvo = resultado ? 'Agendamento salvo.' : 'Nada foi alterado.'
       }
+      const aviso = resultado ? avisoSalvo?.(resultado) : null
+      if (aviso) message.success({ content: aviso, duration: 6 })
+      else message.success(textoSalvo)
       onSalvo?.(resultado)
       onClose()
     } catch (e) {
@@ -587,12 +606,14 @@ export default function AgendamentoPainel({ open, onClose, agendamento, dataInic
                   )
                 ) : (
                   <Form.List name="materiais">
-                    {(linhas, { add, remove }) => (
+                    {(linhas, { add, remove }, { errors }) => (
                       <>
                         {linhas.length === 0 && <p className="texto-apoio agendamento-nota">Nenhum material neste atendimento.</p>}
                         {linhas.map((linha) => {
                           const materialId = form.getFieldValue(['materiais', linha.name, 'materialId'])
                           const material = catalogo.get(materialId)
+                          const emUsos = contaUsos(material)
+                          const quantidade = valores.materiais?.[linha.name]?.quantidade
                           return (
                             <Flex key={linha.key} align="flex-start" gap={8}>
                               {/* preserve: a linha remonta quando o detalhe chega; o valor não pode sumir */}
@@ -603,15 +624,20 @@ export default function AgendamentoPainel({ open, onClose, agendamento, dataInic
                               <Form.Item
                                 name={[linha.name, 'quantidade']}
                                 preserve
-                                rules={[{ required: true, message: 'Informe a quantidade' }]}
+                                rules={[
+                                  { required: true, message: 'Informe a quantidade' },
+                                  regraQuantidadeInteira(material, mesmosMateriais(valores.materiais, baseMateriais)),
+                                ]}
                               >
+                                {/* Material contado em usos: inteiro, a partir de 1 (MAT-10). Quantidade fracionada
+                                    antiga aparece como está (sem arredondar na tela) para a regra explicar o erro. */}
                                 <InputNumber
-                                  min={0.01}
+                                  min={emUsos ? 1 : 0.01}
                                   max={1000000}
                                   step={1}
-                                  precision={2}
+                                  precision={emUsos ? (Number.isInteger(Number(quantidade ?? 1)) ? 0 : undefined) : 2}
                                   decimalSeparator=","
-                                  suffix={material?.unidade}
+                                  suffix={sufixoQuantidade(material, quantidade)}
                                   disabled={!materiaisEditaveis}
                                   aria-label={`Quantidade de ${material?.nome ?? 'material'}`}
                                 />
@@ -628,6 +654,8 @@ export default function AgendamentoPainel({ open, onClose, agendamento, dataInic
                             </Flex>
                           )
                         })}
+                        {/* 422 da API no campo materiais (ex.: fração num material contado em usos) */}
+                        <Form.ErrorList errors={errors} />
                         {materiaisEditaveis && paraAdicionar.length > 0 && (
                           <Select
                             value={null}
@@ -638,7 +666,10 @@ export default function AgendamentoPainel({ open, onClose, agendamento, dataInic
                             }
                             aria-label="Adicionar material"
                             showSearch={{ optionFilterProp: 'label' }}
-                            options={paraAdicionar.map((m) => ({ value: m.id, label: m.unidade ? `${m.nome} (${m.unidade})` : m.nome }))}
+                            options={paraAdicionar.map((m) => ({
+                              value: m.id,
+                              label: contaUsos(m) ? `${m.nome} (em usos)` : m.unidade ? `${m.nome} (${m.unidade})` : m.nome,
+                            }))}
                             onChange={(id) => id && add({ materialId: id, quantidade: 1 })}
                           />
                         )}
