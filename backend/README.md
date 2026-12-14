@@ -87,14 +87,14 @@ e vice-versa (401). Loja suspensa ou cancelada recebe 403 (menos na sessão de s
 | Catálogo de recursos | `GET recursos` (`codigo`, `nome`, `leitura`, `escrita`, `descricao`, `modulo`, `modulo_ativo`, `ordem`) | — (só login) |
 | Jornada e bloqueios | `GET horarios`, `POST perfis/{id}/horarios`, `DELETE horarios/{id}`, `GET/POST bloqueios`, `DELETE bloqueios/{id}` | `config_agendamentos` |
 | Serviços | `GET/POST servicos`, `GET/PUT/DELETE servicos/{id}` (com profissionais, locais e materiais), `GET servicos/opcoes` (profissionais, locais e materiais ativos para o formulário; escrita) | `servicos` |
-| Locais | `GET/POST locais`, `GET/PUT locais/{id}`, `GET/PUT locais/rotulos` | `locais` |
-| Materiais | `GET/POST materiais`, `GET/PUT/DELETE materiais/{id}`, `GET/POST materiais/{id}/movimentacoes`, `GET/POST categorias-material`, `PUT/DELETE categorias-material/{id}` | `materiais` |
+| Locais | `GET/POST locais`, `GET/PUT locais/{id}` (os rótulos ficam em `configuracoes/rotulos-locais`) | `locais` |
+| Materiais | `GET/POST materiais`, `GET/PUT/DELETE materiais/{id}`, `GET/POST materiais/{id}/movimentacoes`, `GET/POST categorias-material`, `PUT/DELETE categorias-material/{id}` (ver "Usos por unidade do material") | `materiais` |
 | Agendamentos | `GET/POST agendamentos`, `GET/PUT/DELETE agendamentos/{id}`, `POST agendamentos/{id}/status`, `POST .../pagamento` (concluir, ver "Pagamento do atendimento"), `POST .../aceitar`, `POST .../recusar`, `PUT .../materiais` | `agenda_propria` / `agenda_equipe` |
 | Apoio ao formulário | `GET apoio/agendamento`, `GET apoio/clientes?busca=`, `GET apoio/disponibilidade` | escrita na agenda |
 | Filtros da agenda | `GET apoio/filtros-agenda` (`so_propria`, profissionais e locais, inclusive inativos) | leitura na agenda |
-| Agenda | `GET agenda?inicio=&fim=&funcionario_id=` (semana, mês ou dia) | `agenda_propria` / `agenda_equipe` |
+| Agenda | `GET agenda?inicio=&fim=&funcionario_id=&status=` (semana, mês ou dia; `status` repetível, ausente = todas, AGE-31) | `agenda_propria` / `agenda_equipe` |
 | Controle de Tempo | `GET ponto`, `GET ponto/aberto`, `POST ponto/registrar` (`{"acao": "entrada"\|"saida"}`), `POST ponto`, `PUT ponto/{id}`, `GET ponto/funcionarios` (lista de apoio, com inativos; leitura em `ponto_equipe`) | `ponto_proprio` / `ponto_equipe` |
-| Configurações | `GET/PUT configuracoes/loja`, `PUT/DELETE configuracoes/loja/logo` (ver "Logo da loja"), `GET/PUT configuracoes/site` (ver "Cores do site"), `GET/PUT configuracoes/notificacoes`, `POST configuracoes/notificacoes/testar-email` (ver "Notificações") | `config_loja` |
+| Configurações | `GET/PUT configuracoes/loja`, `PUT/DELETE configuracoes/loja/logo` (ver "Logo da loja"), `GET/PUT configuracoes/site` (ver "Cores do site"), `GET/PUT configuracoes/notificacoes`, `POST configuracoes/notificacoes/testar-email` (ver "Notificações"), `GET/PUT configuracoes/rotulos-locais` (como a loja chama os locais; só com o módulo Locais, CFG-07) | `config_loja` |
 | Notificações (sino) | `GET notificacoes`, `GET notificacoes/resumo`, `POST notificacoes/visualizar` (só as do próprio funcionário) | — (só login) |
 
 Saúde: `GET /api/saude`. Arquivos públicos: `GET /api/arquivos/logos/{loja_id}/{nome}` (sem login).
@@ -310,7 +310,7 @@ Rotas e campos criados durante a integração:
   encontrado para este serviço." se o local não atende o serviço).
 - `GET inicio`: `equipe_em_servico` (quem está em serviço: `registro_id`, `funcionario_id`, `nome`,
   `cor_agenda`, `entrada`), além de `funcionarios_em_servico`.
-- `GET apoio/agendamento`: `materiais` ativos (`id`, `nome`, `unidade`; nulo sem o módulo Materiais), para
+- `GET apoio/agendamento`: `materiais` ativos (`id`, `nome`, `unidade`, `usos_por_unidade`; nulo sem o módulo Materiais), para
   ajustar o que foi usado no atendimento. Os clientes vêm de `GET apoio/clientes`.
 - `GET /api/superadmin/visao-geral`: `modulos_expirando` (módulos ligados em lojas ativas com prazo vencido
   ou vencendo em 30 dias: `loja_id`, `loja_nome`, `codigo`, `nome`, `expira_em` no fuso da loja, `vencido`).
@@ -567,6 +567,49 @@ Tabela `agendamento_pagamentos` (migração 0009, `estrutura.md` 2.25). Regras e
   `null` (não concluído, ou concluído antigo sem pagamento). Uma consulta para a página inteira.
 - **Site, Minha conta:** concluído com pagamento mostra "Concluído · pago no Pix · R$ 50,00" ("no crédito",
   "no débito", "em dinheiro", "no Pix"); sem pagamento, só "Concluído". Nunca quem registrou nem a hora.
+
+### Usos por unidade do material (MAT-09 a MAT-14)
+
+Migrações 0010 e 0011 (`estrutura.md` 2.11, 2.12, 2.14 e 2.15). Regras em `app/services/estoque.py`; a conta
+das unidades é do banco (trigger `calcular_movimentacao_usos`).
+
+- **`materiais.usos_por_unidade`** (1 a 10000, padrão 1): quantos atendimentos uma unidade rende. Na
+  entrada (`POST/PUT materiais`) é opcional: ausente no `POST` = 1, ausente no `PUT` = mantém. Fora da
+  faixa, fracionado, texto ou `null`: 422 em `usos_por_unidade` "Informe um número inteiro de 1 a 10000.".
+- **`MaterialSaida`** ganha `usos_por_unidade` (int), `usos_consumidos` (int, usos gastos da unidade em
+  uso) e `usos_restantes` (int; `null` quando `usos_por_unidade = 1`). Mudar `usos_por_unidade` zera
+  `usos_consumidos` (trigger), sem movimentação e sem mexer em `quantidade_atual`. `usos_consumidos`
+  nunca é alterado direto (o banco recusa).
+- **Material com usos (> 1):** a quantidade por atendimento (`servico_materiais`, `agendamento_materiais`)
+  é em usos e precisa ser inteira: `POST/PUT servicos` e `PUT agendamentos/{id}/materiais` respondem 422
+  `{"detail": "Verifique os dados informados.", "erros": [{"campo": "materiais", "mensagem": "O material
+  \"<nome>\" é contado em usos: informe um número inteiro."}]}`. Fração gravada antes vale arredondada para
+  cima na baixa. Os materiais de serviço, opções, apoio e agendamento trazem `usos_por_unidade`.
+- **Baixa (concluir):** `saida_atendimento` com `usos` negativo. O trigger soma em `usos_consumidos`; a cada
+  N usos completos sai 1 unidade e o contador fica com o resto. A movimentação grava em `quantidade` as
+  unidades que saíram (0 ou negativa). **Estorno (reabrir):** `ajuste` com `usos` positivo (o saldo de usos
+  daquele atendimento) e a conta inversa; movimentação antiga sem `usos` continua estornada pela quantidade.
+- **Contagens (MAT-14, migração 0011):** mudar `usos_por_unidade` abre uma nova contagem
+  (`materiais.usos_versao + 1`, interna, fora da API); cada movimentação em usos grava a contagem em que
+  aconteceu. `estornar_materiais` lança um `ajuste` por contagem com saldo de usos. Estorno de contagem
+  anterior (também com o material de volta a 1 uso por unidade) não mexe no contador e devolve só as unidades
+  que aquele atendimento tirou naquela contagem, limitadas ao que a contagem inteira tirou (o banco calcula).
+- **`MovimentacaoSaida.usos`**: int com sinal ou `null` (em unidades). Entrada, ajuste e perda manuais
+  continuam em unidades (`usos` sempre `null`) e não mexem no contador.
+- Com `PERMITIR_ESTOQUE_NEGATIVO = False`, material com usos compara `quantidade_atual × N − usos_consumidos`
+  com os usos pedidos.
+
+### Rótulos dos locais e filtro de situação da agenda (CFG-07, AGE-30, AGE-31)
+
+- **`GET/PUT /api/loja/configuracoes/rotulos-locais`** (substituem `GET/PUT locais/rotulos`, que saíram):
+  `{"rotulo_local", "rotulo_local_plural", "criado_em", "atualizado_em", "atualizado_por",
+  "atualizado_por_nome"}`. Leitura/escrita em `config_loja` **e** módulo Locais ligado: 403 "Você não tem
+  permissão para acessar esta área." / "Você só tem permissão de leitura aqui." / "Este módulo não está
+  ativo na sua loja." (`exigir(..., modulo='locais')`). `GET eu` continua trazendo os rótulos para todos.
+- **`GET agenda?status=`** repetível (`pendente`, `agendado`, `confirmado`, `concluido`, `cancelado`,
+  `nao_compareceu`): filtra só `agendamentos`; profissionais, jornadas e bloqueios não mudam. Valor fora da
+  lista: 422 `erros: [{"campo": "status", "mensagem": "Opção inválida."}]` (o mesmo de `GET agendamentos`;
+  erros de parâmetro repetido na query saem sem a posição no `campo`).
 
 ## Limite de requisições
 

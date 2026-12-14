@@ -1,4 +1,7 @@
-"""Configurações › Dados da loja (/api/loja/configuracoes/loja e /configuracoes/site). Recurso: config_loja.
+"""Configurações › Dados da loja (/api/loja/configuracoes/...). Recurso: config_loja.
+
+Como a loja chama os locais (/configuracoes/rotulos-locais, CFG-07): loja_configuracoes, só com o módulo
+Locais ligado.
 
 Grava direto em lojas (estrutura.md, 2.18). O trigger preenche atualizado_por_funcionario.
 A logo é um arquivo (app/services/arquivos.py): enviada por PUT .../logo (multipart, campo ``arquivo``).
@@ -20,6 +23,7 @@ from app.limites import limite_teste_email
 from app.models import Plano
 from app.schemas.comum import Erro
 from app.schemas.configuracoes import CoresSite, CoresSiteEntrada, DadosLoja, DadosLojaEntrada
+from app.schemas.locais import RotulosEntrada, RotulosSaida
 from app.schemas.notificacoes import (
     ConfigNotificacoes,
     ConfigNotificacoesEntrada,
@@ -27,7 +31,7 @@ from app.schemas.notificacoes import (
     TesteEmailSaida,
 )
 from app.services.arquivos import remover_logo, trocar_logo
-from app.services.comum import conflito
+from app.services.comum import com_autor, conflito
 from app.services.config_notificacoes import (
     MSG_TESTE_SEM_CONFIG,
     config_notificacoes,
@@ -35,7 +39,7 @@ from app.services.config_notificacoes import (
     salvar_config_notificacoes,
     servidor_conferido,
 )
-from app.services.configuracoes import cores_do_site, salvar_cores_do_site
+from app.services.configuracoes import configuracao_da_loja, cores_do_site, salvar_cores_do_site
 from app.services.envio_email import Email, FalhaEnvio, provedor_de_email
 from app.services.plataforma import ultima_alteracao_loja
 
@@ -56,8 +60,17 @@ router_notificacoes = APIRouter(
     responses={403: {'model': Erro}, 422: {'model': Erro}},
 )
 
+router_rotulos = APIRouter(
+    prefix='/configuracoes/rotulos-locais',
+    tags=['Loja: configurações'],
+    responses={403: {'model': Erro}, 422: {'model': Erro}},
+)
+
 Leitura = Annotated[ContextoLoja, Depends(exigir('config_loja'))]
 Escrita = Annotated[ContextoLoja, Depends(exigir('config_loja', 'escrita'))]
+# CFG-07: os rótulos dos locais são de Dados da loja, mas só existem com o módulo Locais ligado
+LeituraRotulos = Annotated[ContextoLoja, Depends(exigir('config_loja', modulo='locais'))]
+EscritaRotulos = Annotated[ContextoLoja, Depends(exigir('config_loja', 'escrita', modulo='locais'))]
 
 
 def _dados(ctx: ContextoLoja) -> DadosLoja:
@@ -123,6 +136,28 @@ def obter_cores_site(ctx: Leitura) -> CoresSite:
 @router_site.put('', summary='Escolher as cores do site de agendamento (topo e destaque; null = padrão)')
 def definir_cores_site(dados: CoresSiteEntrada, ctx: Escrita) -> CoresSite:
     return salvar_cores_do_site(ctx.db, ctx.loja, dados)
+
+
+# --- Como a loja chama os locais (CFG-07) ----------------------------------------------------------
+
+
+def _rotulos(ctx: ContextoLoja) -> RotulosSaida:
+    configuracao = configuracao_da_loja(ctx.db, ctx.loja_id)
+    return com_autor(ctx.db, ctx.loja_id, [RotulosSaida.model_validate(configuracao)])[0]
+
+
+@router_rotulos.get('', summary='Como a loja chama os locais (Sala, Cadeira...)')
+def obter_rotulos(ctx: LeituraRotulos) -> RotulosSaida:
+    return _rotulos(ctx)
+
+
+@router_rotulos.put('', summary='Definir como a loja chama os locais (muda o menu e os textos do painel)')
+def definir_rotulos(dados: RotulosEntrada, ctx: EscritaRotulos) -> RotulosSaida:
+    configuracao = configuracao_da_loja(ctx.db, ctx.loja_id)
+    configuracao.rotulo_local = dados.rotulo_local
+    configuracao.rotulo_local_plural = dados.rotulo_local_plural
+    ctx.db.flush()
+    return _rotulos(ctx)
 
 
 # --- Avisos e e-mail (CFG-05, CFG-06) --------------------------------------------------------------

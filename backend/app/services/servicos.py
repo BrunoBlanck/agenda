@@ -75,6 +75,7 @@ def descrever_servicos(
                     nome=material.nome,
                     unidade=material.unidade,
                     quantidade=quantidade,
+                    usos_por_unidade=material.usos_por_unidade,
                 )
             )
     return com_autor(db, loja_id, list(saida.values()))

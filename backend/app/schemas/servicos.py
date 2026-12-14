@@ -1,6 +1,7 @@
 """Serviços e vínculos (estrutura.md, 2.8, 2.9, 2.12 e 2.20)."""
 
 from decimal import Decimal
+from typing import Annotated
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -63,11 +64,17 @@ class LocalDoServico(Referencia):
     tipo: TipoLocal
 
 
+UsosDoMaterial = Annotated[
+    int, Field(description='1 = quantidade em unidades; maior que 1 = quantidade em usos (MAT-10)')
+]
+
+
 class MaterialDoServicoSaida(BaseModel):
     material_id: UUID
     nome: str
     unidade: str
     quantidade: DecimalSaida
+    usos_por_unidade: UsosDoMaterial
 
 
 class ServicoSaida(Controle):
@@ -86,6 +93,7 @@ class ServicoSaida(Controle):
 
 class MaterialOpcao(Referencia):
     unidade: str
+    usos_por_unidade: UsosDoMaterial
 
 
 class OpcoesServico(BaseModel):

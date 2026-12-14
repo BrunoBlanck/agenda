@@ -56,7 +56,9 @@ def test_criar_usa_duracao_e_preco_do_servico_e_copia_materiais(cliente, clinica
         'Profissional',
         'Sala 1',
     )
-    assert ag['materiais'] == [{'material_id': c.luvas, 'nome': 'Luvas', 'unidade': 'un', 'quantidade': 2}]
+    assert ag['materiais'] == [
+        {'material_id': c.luvas, 'nome': 'Luvas', 'unidade': 'un', 'quantidade': 2, 'usos_por_unidade': 1}
+    ]
     assert ag['atualizado_por_nome'] == 'Admin'
     assert ag['criado_por'] == str(c.lt.admin.id)
 
@@ -527,7 +529,7 @@ def test_apoio_traz_os_materiais_ativos_so_com_o_modulo(cliente, clinica, engine
     )
     do_prof = cliente.get('/api/loja/apoio/agendamento', headers=c.lt.h_prof).json()
     assert do_prof['materiais'] == [
-        {'id': c.luvas, 'nome': 'Luvas', 'unidade': 'un'}
+        {'id': c.luvas, 'nome': 'Luvas', 'unidade': 'un', 'usos_por_unidade': 1}
     ]  # sem leitura em Materiais
     mudar_modulo(engine_dono, c.lt.loja.id, 'materiais', habilitado=False)
     assert cliente.get('/api/loja/apoio/agendamento', headers=c.lt.h_admin).json()['materiais'] is None

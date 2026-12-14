@@ -41,6 +41,7 @@ from app.services.comum import (
     invalido,
     sincronizar_vinculos,
 )
+from app.services.estoque import conferir_quantidades
 from app.services.servicos import descrever_servicos
 
 ERROS = {403: {'model': Erro}, 404: {'model': Erro}, 409: {'model': Erro}}
@@ -97,13 +98,15 @@ def _gravar_vinculos(ctx: ContextoLoja, servico: Servico, dados: ServicoEntrada)
         )
     if dados.materiais is not None and ctx.acesso.modulo_ativo('materiais'):
         _conferir_ids(ctx, Material, [m.material_id for m in dados.materiais], 'Material não encontrado.')
+        quantidades = {m.material_id: m.quantidade for m in dados.materiais}
+        conferir_quantidades(ctx.db, ctx.loja_id, quantidades)  # MAT-10: em usos, só inteiro
         sincronizar_vinculos(
             ctx.db,
             ServicoMaterial,
             ctx.loja_id,
             fixo,
             'material_id',
-            {m.material_id: {'quantidade': m.quantidade} for m in dados.materiais},
+            {material_id: {'quantidade': q} for material_id, q in quantidades.items()},
         )
 
 
@@ -144,9 +147,9 @@ def opcoes(ctx: Escrita) -> OpcoesServico:
     materiais = None
     if ctx.acesso.modulo_ativo('materiais'):
         materiais = [
-            MaterialOpcao(id=i, nome=n, unidade=u)
-            for i, n, u in db.execute(
-                select(Material.id, Material.nome, Material.unidade)
+            MaterialOpcao(id=i, nome=n, unidade=u, usos_por_unidade=usos)
+            for i, n, u, usos in db.execute(
+                select(Material.id, Material.nome, Material.unidade, Material.usos_por_unidade)
                 .where(Material.loja_id == ctx.loja_id, Material.ativo)
                 .order_by(func.lower(Material.nome), Material.id)
             )

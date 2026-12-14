@@ -15,6 +15,7 @@ from sqlalchemy import or_, select
 
 from app.auth.dependencias import ContextoLoja, exigir
 from app.models import Agendamento, BloqueioAgenda, Funcionario, PerfilHorario
+from app.models.enums import StatusAgendamento
 from app.schemas.agendamentos import AgendamentoSaida
 from app.schemas.comum import Data, Erro
 from app.schemas.perfis import BloqueioSaida, HorarioSaida
@@ -51,6 +52,14 @@ def agenda(
     inicio: Annotated[Data, Query(description='Primeiro dia (no fuso da loja)')],
     fim: Annotated[Data | None, Query(description='Último dia, inclusive (padrão: o próprio início)')] = None,
     funcionario_id: Annotated[UUID | None, Query(description='Só este profissional')] = None,
+    status_: Annotated[
+        list[StatusAgendamento] | None,
+        Query(
+            alias='status',
+            max_length=len(StatusAgendamento),
+            description='Só estas situações (repetível); ausente = todas. Filtra só os agendamentos (AGE-31)',
+        ),
+    ] = None,
 ) -> AgendaPeriodo:
     db = ctx.db
     fim = fim or inicio
@@ -70,17 +79,23 @@ def agenda(
         else None
     )
 
-    consulta = select(Agendamento).where(
-        Agendamento.loja_id == ctx.loja_id, Agendamento.inicio < ate, Agendamento.fim > de
-    )
+    no_periodo = [Agendamento.loja_id == ctx.loja_id, Agendamento.inicio < ate, Agendamento.fim > de]
     if filtrado is not None:
-        consulta = consulta.where(Agendamento.funcionario_id == filtrado.id)
+        no_periodo.append(Agendamento.funcionario_id == filtrado.id)
+    consulta = select(Agendamento).where(*no_periodo)
+    if status_:
+        consulta = consulta.where(Agendamento.status.in_(status_))
     agendamentos = list(db.scalars(consulta.order_by(Agendamento.inicio, Agendamento.id)))
 
     if filtrado is not None:
         profissionais = [filtrado]
     else:
-        com_agendamento = {a.funcionario_id for a in agendamentos}
+        # Os profissionais vêm de todos os agendamentos do período, com ou sem o filtro de situação
+        com_agendamento = (
+            set(db.scalars(select(Agendamento.funcionario_id).where(*no_periodo).distinct()))
+            if status_
+            else {a.funcionario_id for a in agendamentos}
+        )
         profissionais = list(
             db.scalars(
                 select(Funcionario)

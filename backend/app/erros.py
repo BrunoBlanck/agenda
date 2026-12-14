@@ -13,6 +13,7 @@ from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.routers.html import pagina
+from app.schemas.materiais import MSG_USOS_POR_UNIDADE
 from app.services.cores_site import MSG_FORMATO_COR
 from app.services.slugs import MSG_SLUG_RESERVADO
 
@@ -86,7 +87,13 @@ def mensagem_de_validacao(erro: dict) -> str:
 
 
 def _campo(local: tuple | list) -> str:
-    partes = [str(p) for p in local if p not in ('body', 'query', 'path', 'header')]
+    # Na query, a posição do valor repetido (?status=a&status=b) não interessa: o campo é "status"
+    na_query = bool(local) and local[0] == 'query'
+    partes = [
+        str(p)
+        for p in local
+        if p not in ('body', 'query', 'path', 'header') and not (na_query and isinstance(p, int))
+    ]
     return '.'.join(partes) or 'corpo'
 
 
@@ -138,6 +145,7 @@ MENSAGENS_CONSTRAINT = {
     ),
     'ck_loja_configuracoes_antecedencia': 'A antecedência deve ficar entre 0 e 10080 minutos (7 dias).',
     'agendamento_pagamentos_ativo_uk': 'Este atendimento já está pago.',
+    'ck_materiais_usos_por_unidade': MSG_USOS_POR_UNIDADE,
     'ck_agendamento_pagamentos_valor': 'O valor do pagamento não pode ser negativo.',
 }
 

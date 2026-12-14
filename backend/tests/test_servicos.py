@@ -46,7 +46,9 @@ def test_crud_com_vinculos(cliente, lojas):
     assert sorted(corpo['funcionario_ids']) == sorted([str(a.admin.id), str(a.prof.id)])
     assert [p['nome'] for p in corpo['profissionais']] == ['Admin', 'Profissional']
     assert [loc['nome'] for loc in corpo['locais']] == ['Sala 1', 'Sala 2']
-    assert corpo['materiais'] == [{'material_id': luvas, 'nome': 'Luvas', 'unidade': 'un', 'quantidade': 2}]
+    assert corpo['materiais'] == [
+        {'material_id': luvas, 'nome': 'Luvas', 'unidade': 'un', 'quantidade': 2, 'usos_por_unidade': 1}
+    ]
 
     # local_ids e materiais nulos = não mudam; [] = qualquer local / nenhum material
     sem_mudar = cliente.put(
@@ -205,7 +207,7 @@ def test_opcoes_do_formulario(cliente, lojas, engine_dono):
     corpo = resposta.json()
     assert {p['nome'] for p in corpo['profissionais']} >= {'Admin', 'Profissional', 'Recepção'}
     assert corpo['locais'] == [{'id': sala, 'nome': 'Sala 1', 'tipo': 'presencial'}]
-    assert corpo['materiais'] == [{'id': luvas, 'nome': 'Luvas', 'unidade': 'un'}]
+    assert corpo['materiais'] == [{'id': luvas, 'nome': 'Luvas', 'unidade': 'un', 'usos_por_unidade': 1}]
 
     # Módulos desligados: listas nulas (o formulário esconde os campos)
     mudar_modulo(engine_dono, a.loja.id, 'locais', habilitado=False)
