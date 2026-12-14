@@ -343,7 +343,7 @@ Valores iniciais:
 | `perfis_acesso` | Perfis de acesso | funcionarios | Ver perfis e seus níveis | Criar e editar perfis e níveis |
 | `servicos` | Serviços | servicos | Ver serviços | Cadastrar, editar, vincular profissionais e materiais |
 | `materiais` | Materiais | materiais | Ver estoque e movimentações | Cadastrar, editar, lançar entradas, ajustes e perdas |
-| `locais` | Locais | locais | Ver salas, cadeiras, links online... | Cadastrar, editar, inativar e definir como a loja chama os locais (2.21) |
+| `locais` | Locais | locais | Ver salas, cadeiras, links online... | Cadastrar, editar e inativar (como a loja chama os locais passou para Dados da loja, CFG-07, 2.21) |
 | `ponto_proprio` | Meu ponto | controle_tempo | Ver os próprios registros | Registrar entrada e saída |
 | `ponto_equipe` | Ponto da equipe | controle_tempo | Ver registros de todos | Corrigir registros (com justificativa) |
 | `config_loja` | Dados da loja | configuracoes | Ver logo, nome, contato, endereço e CNPJ | Editar esses dados (ver 2.18) |
@@ -727,6 +727,9 @@ Quais profissionais podem realizar cada serviço.
 | quantidade_atual | numeric(10,2) | NOT NULL DEFAULT 0 |
 | estoque_minimo | numeric(10,2) | DEFAULT 0 |
 | ativo | boolean | DEFAULT true |
+| usos_por_unidade | integer | NOT NULL DEFAULT 1, `CHECK (1..10000)`. Quantos atendimentos uma unidade rende (MAT-09). 1 = o atendimento gasta a quantidade em unidades |
+| usos_consumidos | integer | NOT NULL DEFAULT 0, `CHECK (>= 0 AND < usos_por_unidade)`. Usos já gastos da unidade em uso (MAT-11) |
+| usos_versao | integer | NOT NULL DEFAULT 1, `CHECK (>= 1)`. Número da contagem de usos em vigor (MAT-14, migração 0011). Interno: não sai na API |
 | criado_em | timestamptz | NOT NULL DEFAULT now() |
 | atualizado_em | timestamptz | NOT NULL DEFAULT now(). Atualizado automaticamente em todo UPDATE (trigger) |
 | atualizado_por | uuid | FK (loja_id, atualizado_por) → funcionarios. Funcionário que fez a última alteração na linha |
@@ -734,6 +737,8 @@ Quais profissionais podem realizar cada serviço.
 | excluido_por | uuid | FK (loja_id, excluido_por) → funcionarios. Quem excluiu |
 
 📌 `quantidade_atual` **nunca é alterada diretamente**: só muda através de um registro em `movimentacoes_estoque` (na mesma transação). Assim, todo o histórico do estoque fica rastreável.
+
+📌 **Usos por unidade (MAT-09 a MAT-13, migração 0010):** `usos_consumidos` também só muda pela movimentação (o trigger recusa alteração direta e exige 0 no `INSERT`). Mudar `usos_por_unidade` **zera** `usos_consumidos` e **abre uma nova contagem** (`usos_versao + 1`, MAT-14), sem movimentação e sem mexer em `quantidade_atual`. `usos_versao` nasce 1 e só muda assim (alteração direta é recusada). Entradas, ajustes e perdas manuais continuam em unidades e não mexem no contador. "Repor" continua comparando unidades.
 
 📌 Material com `quantidade_atual < estoque_minimo` aparece como **"Repor"** (tela de Materiais e tela Início).
 
@@ -746,12 +751,14 @@ Materiais consumidos por **um** atendimento do serviço.
 | loja_id | uuid | |
 | servico_id | uuid | PK, FK (loja_id, servico_id) → servicos |
 | material_id | uuid | PK, FK (loja_id, material_id) → materiais |
-| quantidade | numeric(10,2) | NOT NULL, CHECK (> 0) |
+| quantidade | numeric(10,2) | NOT NULL, CHECK (> 0). Em usos quando o material tem `usos_por_unidade > 1` (MAT-10) |
 | criado_em | timestamptz | NOT NULL DEFAULT now() |
 | atualizado_em | timestamptz | NOT NULL DEFAULT now(). Atualizado automaticamente em todo UPDATE (trigger) |
 | atualizado_por | uuid | FK (loja_id, atualizado_por) → funcionarios. Funcionário que fez a última alteração na linha |
 | excluido_em | timestamptz | NULL = não excluído. Hora exata da exclusão |
 | excluido_por | uuid | FK (loja_id, excluido_por) → funcionarios. Quem excluiu |
+
+📌 **MAT-10:** em material com `usos_por_unidade > 1`, a quantidade (aqui e em 2.14) é contada em **usos** e precisa ser inteira (422 no back-end). Material com 1 uso por unidade aceita fração (até 2 casas). Quantidade fracionada gravada antes de o material passar a ter usos vale **arredondada para cima** na baixa.
 
 ## 2.13 `agendamentos`
 
@@ -850,7 +857,7 @@ Materiais **efetivamente usados** no atendimento. Ao criar o agendamento, é pre
 | loja_id | uuid | |
 | agendamento_id | uuid | PK, FK (loja_id, agendamento_id) → agendamentos |
 | material_id | uuid | PK, FK (loja_id, material_id) → materiais |
-| quantidade | numeric(10,2) | NOT NULL, CHECK (> 0) |
+| quantidade | numeric(10,2) | NOT NULL, CHECK (> 0). Em usos quando o material tem `usos_por_unidade > 1` (MAT-10, ver 2.12) |
 | criado_em | timestamptz | NOT NULL DEFAULT now() |
 | atualizado_em | timestamptz | NOT NULL DEFAULT now(). Atualizado automaticamente em todo UPDATE (trigger) |
 | atualizado_por | uuid | FK (loja_id, atualizado_por) → funcionarios. Funcionário que fez a última alteração na linha |
@@ -869,7 +876,9 @@ Histórico de toda entrada e saída de material.
 | loja_id | uuid | FK → lojas |
 | material_id | uuid | NOT NULL, FK (loja_id, material_id) → materiais |
 | tipo | enum `tipo_movimentacao` | `entrada`, `saida_atendimento`, `ajuste`, `perda` |
-| quantidade | numeric(10,2) | NOT NULL. Positiva para entrada, negativa para saída |
+| quantidade | numeric(10,2) | NOT NULL. Positiva para entrada, negativa para saída. `CHECK (<> 0 OR usos IS NOT NULL)`: com `usos`, são as unidades que saíram ou voltaram, calculadas pelo banco (pode ser 0) |
+| usos | integer | NULL = movimentação em unidades. `CHECK (<> 0)`. `saida_atendimento`: negativo (usos gastos), com `quantidade <= 0`; `ajuste`: positivo (estorno), com `quantidade >= 0` e `agendamento_id`. Entrada e perda não têm usos (MAT-11, MAT-12) |
+| usos_versao | integer | Contagem em que a movimentação em usos aconteceu (MAT-14, migração 0011). `CHECK ((usos IS NULL) = (usos_versao IS NULL) AND usos_versao >= 1)`, imutável. A baixa grava a contagem atual do material (o valor enviado é ignorado); o estorno leva a da baixa que devolve (ausente = atual); maior que a atual é recusada. Índice `(loja_id, material_id, usos_versao) WHERE usos IS NOT NULL` |
 | agendamento_id | uuid | FK → agendamentos. Preenchido quando `tipo = saida_atendimento` |
 | funcionario_id | uuid | FK → funcionarios (quem registrou) |
 | motivo | varchar(200) | obrigatório para `ajuste` e `perda` |
@@ -882,6 +891,10 @@ Histórico de toda entrada e saída de material.
 📌 **Baixa automática:** quando um agendamento muda para `concluido`, para cada linha de `agendamento_materiais` é criada uma movimentação `saida_atendimento` e `materiais.quantidade_atual` é atualizada, tudo na mesma transação.
 
 📌 Se um agendamento concluído for reaberto, é gerada uma movimentação de estorno (o histórico nunca é apagado).
+
+📌 **Baixa e estorno por usos (MAT-11, MAT-12, migração 0010):** material com `usos_por_unidade = N > 1` baixa em usos: a `saida_atendimento` leva `usos` negativo e um trigger `BEFORE INSERT` (`calcular_movimentacao_usos`), com o material travado, calcula `total = usos_consumidos − usos`, `unidades = floor(total / N)`, grava `quantidade = −unidades`, `quantidade_atual −= unidades` e `usos_consumidos = total − unidades × N`. A cada N usos completos sai 1 unidade e o contador fica com o resto. O estorno é um `ajuste` com `usos` positivo (o saldo de usos daquele atendimento) e a mesma conta (a unidade volta se o contador não tiver usos suficientes); movimentação antiga sem `usos` continua estornada pela quantidade. Com N = 1, uma movimentação com `usos` não mexe no material (`quantidade` = 0). `usos` é imutável como as demais colunas da movimentação.
+
+📌 **Contagens de usos (MAT-14, migração 0011):** cada mudança de `usos_por_unidade` abre uma nova contagem. O estorno é lançado **por contagem** (o serviço agrupa as movimentações do atendimento por `usos_versao`). Estorno da contagem atual: a conta acima. Estorno de **contagem anterior** (`usos_versao` menor que a do material, inclusive quando o material voltou a 1 uso por unidade): **não mexe em `usos_consumidos`** e devolve só as unidades que saíram: `quantidade = GREATEST(0, LEAST(saiu_do_atendimento, saiu_da_contagem))`, em que `saiu_do_atendimento` é `−SUM(quantidade)` das movimentações em usos daquele atendimento, material e contagem, e `saiu_da_contagem` é o mesmo saldo de **todos** os atendimentos daquela contagem (impede devolver duas vezes a unidade que o estorno de outro atendimento, ainda na contagem atual, já devolveu). O estorno registra os usos devolvidos, então o saldo de usos daquele grupo zera e uma segunda reabertura não estorna de novo. Nunca volta ao estoque mais do que saiu.
 
 📌 Estoque **pode ficar negativo** (o atendimento não é bloqueado por falta de cadastro de entrada), mas gera alerta. *Decisão a confirmar.*
 
@@ -1036,7 +1049,7 @@ Opções da loja que não são dados cadastrais (ver 2.18). Uma linha por loja, 
 
 📌 **Cores do site (SIT-13 a SIT-15, migração 0006):** editadas em *Configurações › Dados da loja* (escrita em `config_loja`) e pelo SUPERADMIN na aba *Site* do detalhe da loja (PLA-20). Cada cor precisa de contraste ≥ 4,5:1 com texto branco; no modo escuro o destaque é clareado automaticamente. O site aplica as cores com `<style nonce>` (a CSP continua sem `unsafe-inline`). Paleta padrão por tipo num só lugar: `backend/app/services/cores_site.py` (igual ao `site.css`).
 
-📌 Os rótulos são editados na própria tela de Locais, por quem tem **escrita** em *Locais*. Diferente do tipo da loja (1.2), que só muda os textos do site do consumidor, o rótulo muda os textos do **painel**.
+📌 **CFG-07 (substitui a LOC-04, 2026-12-14):** os rótulos são vistos e editados em *Configurações › Dados da loja*, com leitura/escrita em **Dados da loja** (`config_loja`), e só com o módulo **Locais** ligado (`GET/PUT /api/loja/configuracoes/rotulos-locais`; módulo desligado = 403). Escrita em *Locais* não basta mais. Diferente do tipo da loja (1.2), que só muda os textos do site do consumidor, o rótulo muda os textos do **painel**.
 
 📌 **CFG-05 Antecedência do cliente (migração 0008):** `antecedencia_cliente_minutos` (padrão 120 = o comportamento anterior, de 0 a 10080 = 7 dias) é ao mesmo tempo o horário do **lembrete** (NOT-05) e o **prazo para o cliente cancelar ou remarcar pelo site** (SIT-23/24). Depois do prazo, só a loja altera. 0 = sem lembrete e o cliente altera até o início. Editada em *Configurações › Dados da loja › Avisos e e-mail* (escrita em `config_loja`); a API recebe minutos.
 
@@ -1325,3 +1338,14 @@ Especificação: `docs/funcionalidades/roteamento-url.md`.
 ## 6.5 Acessar loja pelo SUPERADMIN
 
 Especificação: `docs/funcionalidades/acessar-loja.md`. `POST /api/superadmin/lojas/{id}/acesso` devolve um token de funcionário do **Administrador** da loja (perfil Administrador padrão, ativo, o mais antigo) com a claim `suporte` e validade fixa de **1 hora** (PLA-17/18). As ações na sessão ficam registradas como o Administrador (decisão do usuário); o ato de gerar o acesso fica na auditoria da loja como ação do superadmin. A claim `suporte` deixa a sessão funcionar com a loja suspensa ou cancelada (PLA-19). O front entrega o token à aba nova gravando-o no `sessionStorage` dela (aba `about:blank` aberta no clique, mesma origem) e abre `/{slug}/painel/suporte` **sem token na URL** (na URL ele iria para o histórico do navegador); o painel mostra uma faixa "Acesso de suporte" até vencer. Não atualiza `ultimo_login_em`.
+
+## 6.6 Usos por unidade do material e rótulos dos locais (migrações 0010 e 0011)
+
+Especificações: `docs/funcionalidades/usos-por-unidade.md` e `docs/funcionalidades/rotulos-e-filtro-situacao.md`.
+
+- **Quem calcula as unidades é o banco:** a baixa e o estorno de material com usos mandam só `usos`; o trigger `BEFORE INSERT` `calcular_movimentacao_usos` trava o material (`FOR UPDATE`), grava `quantidade` e atualiza `quantidade_atual` e `usos_consumidos`. O `AFTER INSERT` de sempre (`aplicar_movimentacao_estoque`) só soma as movimentações em unidades. O serviço (`app/services/estoque.py`) também trava o material antes, para conferir o saldo e, com `PERMITIR_ESTOQUE_NEGATIVO = False`, comparar os usos disponíveis (`quantidade_atual × N − usos_consumidos`).
+- **CHECKs de `movimentacoes_estoque`:** `quantidade <> 0 OR usos IS NOT NULL`; o sinal da saída de atendimento (`quantidade < 0`) só vale sem `usos`; `ck_movimentacoes_estoque_usos` restringe os tipos e sinais com `usos`. `usos` entrou nas colunas imutáveis de `proteger_movimentacao`.
+- **`downgrade` da 0010** recusa se houver movimentação só de usos (`quantidade = 0`); sem elas, remove as colunas (a contagem da unidade em uso se perde).
+- **Catálogo de recursos:** a 0010 trocou o texto de escrita de *Locais* para "Cadastrar, editar e inativar" (CFG-07: os rótulos passaram para Dados da loja); o downgrade volta o texto da 0002.
+- **Contagens de usos (migração 0011, MAT-14, rodada 1 da revisão):** `materiais.usos_versao` e `movimentacoes_estoque.usos_versao` (2.11 e 2.15). O trigger `calcular_movimentacao_usos` passou a tratar o estorno de contagem anterior e o limite pela contagem inteira (2.15); `proteger_quantidade_material` soma 1 em `usos_versao` quando `usos_por_unidade` muda e recusa alteração direta; `usos_versao` entrou nas colunas imutáveis. Na subida, as movimentações em usos que já existiam receberam a contagem atual do material (1). O downgrade remove as colunas e volta as funções da 0010 (a numeração se perde).
+- **Erros de parâmetro repetido na query** (ex.: `?status=x`) saem com `campo` sem a posição (`status`, não `status.0`), em todas as rotas.

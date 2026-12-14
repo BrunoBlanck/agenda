@@ -9,15 +9,15 @@ Sistema web para gestão de uma clínica com vários funcionários: agenda de at
 | Menu | Descrição |
 |---|---|
 | **Início** | Resumo do dia: agendamentos de hoje, clientes cadastrados, funcionários em serviço e materiais a repor |
-| **Agenda** | Visão por **semana** (uma coluna por dia, horários na vertical, clique num horário vazio para agendar) ou por **mês**, com filtro por profissional e painel lateral com os atendimentos do dia selecionado em ordem |
-| **Agendamentos** | Lista de agendamentos com filtro por profissional, local e período; criar, editar e excluir |
+| **Agenda** | Visão por **semana** (uma coluna por dia, horários na vertical, clique num horário vazio para agendar) ou por **mês**, com filtro por profissional e painel lateral com os atendimentos do dia selecionado em ordem. Mostra só os agendamentos **em aberto** (pendente, agendado, confirmado) |
+| **Agendamentos** | Lista de agendamentos com filtro por profissional, local, período e **situação** (abre com os finalizados: concluído, cancelado e não compareceu); criar, editar e excluir |
 | **Clientes** | Cadastro de clientes (nome e sobrenome separados, CPF, telefone, e-mail, nascimento) |
 | **Funcionários** | Cadastro de funcionários (nome, cargo, e-mail de login, telefone, ativo/inativo) |
 | **Serviços** | Cadastro de serviços com duração, preço, profissionais habilitados, locais onde podem acontecer e materiais usados por atendimento |
-| **Locais** | Onde o atendimento acontece: salas, cadeiras, macas, consultórios ou links online. A loja escolhe o nome que aparece no menu (ex.: "Salas", "Cadeiras") |
-| **Materiais** | Controle de estoque com quantidade mínima e alerta de reposição |
+| **Locais** | Onde o atendimento acontece: salas, cadeiras, macas, consultórios ou links online |
+| **Materiais** | Controle de estoque com quantidade mínima e alerta de reposição. Um material pode **render vários usos por unidade** (ex.: 1 espuma de barbear = 50 barbas): o estoque só perde 1 unidade quando os usos acabam |
 | **Controle de Tempo** | Registro de entrada/saída dos funcionários e total de horas trabalhadas por dia |
-| **Configurações › Dados da loja** | Logo, nome, razão social, contato, endereço (com busca por CEP) e CNPJ |
+| **Configurações › Dados da loja** | Logo, nome, razão social, contato, endereço (com busca por CEP) e CNPJ. Com o módulo Locais, também o nome que a loja dá aos locais no menu (ex.: "Salas", "Cadeiras") |
 | **Configurações › Perfis e horários** | Cada perfil reúne o nível de acesso (nenhum, leitura ou escrita) em cada área, a jornada semanal e os bloqueios (folgas, férias, feriados). O funcionário é vinculado ao perfil uma vez só e herda tudo |
 
 ### Acessos e módulos
