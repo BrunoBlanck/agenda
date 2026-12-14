@@ -2,7 +2,9 @@ import { api } from './cliente.js'
 import { lerDataHora, lerNumero, lerPagina, textoOuNulo } from './conversao.js'
 import { apontarCampo, conflitoNoCampo, lerControle } from './registro.js'
 
-// Locais (/api/loja/locais) e como a loja os chama (/api/loja/locais/rotulos). Recurso: locais (módulo Locais).
+// Locais (/api/loja/locais). Recurso: locais (módulo Locais).
+// Como a loja os chama (Sala, Cadeira...): /api/loja/configuracoes/rotulos-locais, recurso config_loja
+// (Configurações > Dados da loja, CFG-07), só com o módulo Locais ligado.
 // Local não é excluído: é inativado (PUT com ativo = false).
 
 const lista = (v) => (Array.isArray(v) ? v : [])
@@ -94,11 +96,13 @@ const converterRotulos = (r, fuso) => ({
 
 export const MAPA_ERROS_ROTULOS = { rotulo_local: 'singular', rotulo_local_plural: 'plural' }
 
-export const obterRotulosLocal = async (fuso, sinal) => converterRotulos(await api.loja.get('/locais/rotulos', { sinal }), fuso)
+const ROTA_ROTULOS = '/configuracoes/rotulos-locais'
+
+export const obterRotulosLocal = async (fuso, sinal) => converterRotulos(await api.loja.get(ROTA_ROTULOS, { sinal }), fuso)
 
 export const salvarRotulosLocal = async ({ singular, plural }, fuso) =>
   converterRotulos(
-    await api.loja.put('/locais/rotulos', { rotulo_local: (singular ?? '').trim(), rotulo_local_plural: (plural ?? '').trim() }),
+    await api.loja.put(ROTA_ROTULOS, { rotulo_local: (singular ?? '').trim(), rotulo_local_plural: (plural ?? '').trim() }),
     fuso,
   )
 

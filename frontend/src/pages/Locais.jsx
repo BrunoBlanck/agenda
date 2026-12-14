@@ -1,83 +1,16 @@
-import { useState } from 'react'
-import { App, Button, Form, Input, Select, Skeleton, Switch } from 'antd'
+import { Button, Form, Input, Select, Switch } from 'antd'
 import { EnvironmentOutlined, LinkOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import CadastroTabela from '../components/CadastroTabela.jsx'
-import Secao from '../components/base/Secao.jsx'
 import Tabela from '../components/base/Tabela.jsx'
 import Etiqueta from '../components/base/Etiqueta.jsx'
 import EstadoVazio from '../components/base/EstadoVazio.jsx'
 import CampoServicosDoLocal from '../components/CampoServicosDoLocal.jsx'
 import { EtiquetaSituacao, EtiquetaStatus, EtiquetaTipoLocal } from '../components/Etiquetas.jsx'
 import { useAcesso } from '../data/useAcesso.js'
-import { useAgendamentosDoLocal, useLocais, useRotulosLocal } from '../data/useLocais.js'
-import { MAPA_ERROS_ROTULOS } from '../data/api/locais.js'
-import { useTratarErro } from '../data/api/useTratarErro.js'
+import { useAgendamentosDoLocal, useLocais } from '../data/useLocais.js'
 import { tiposLocal } from '../data/dominio.js'
 import { rotulosLocal } from '../data/locais.js'
 import { dataBR, horaCurta, plural } from '../utils/formatos.js'
-
-// Como a loja chama os locais (estrutura.md, 2.21). Muda o menu e os textos do painel.
-function RotuloLocais({ somenteLeitura }) {
-  const [form] = Form.useForm()
-  const { message } = App.useApp()
-  const tratarErro = useTratarErro()
-  const { rotulos, carregando, erro, recarregar, salvar } = useRotulosLocal()
-  const [salvando, setSalvando] = useState(false)
-
-  const enviar = async (v) => {
-    setSalvando(true)
-    try {
-      await salvar(v)
-      message.success('Nome dos locais salvo.')
-    } catch (e) {
-      tratarErro(e, { form, mapa: MAPA_ERROS_ROTULOS })
-    } finally {
-      setSalvando(false)
-    }
-  }
-
-  return (
-    <Secao
-      titulo="Como a loja chama os locais"
-      descricao="Muda o nome no menu e nos formulários. Ex.: Sala (escola), Cadeira (barbearia), Maca (estética), Consultório (clínica)."
-    >
-      {carregando ? (
-        <Skeleton.Input active block aria-label="Carregando" />
-      ) : erro && !rotulos ? (
-        <EstadoVazio
-          compacto
-          titulo="Não foi possível carregar o nome dos locais"
-          descricao={erro.mensagem}
-          acao={<Button onClick={recarregar}>Tentar de novo</Button>}
-        />
-      ) : (
-        <Form
-          // Recria o formulário quando os valores salvos mudam (depois de salvar ou recarregar)
-          key={rotulos?.atualizadoEm ?? 'rotulos'}
-          form={form}
-          layout="inline"
-          initialValues={{ singular: rotulos?.singular, plural: rotulos?.plural }}
-          disabled={somenteLeitura || salvando}
-          onFinish={enviar}
-          colon={false}
-          className="form-em-linha"
-        >
-          <Form.Item name="singular" label="Um" rules={[{ required: true, whitespace: true, message: 'Informe o singular' }]}>
-            <Input placeholder="Sala" maxLength={40} />
-          </Form.Item>
-          <Form.Item name="plural" label="Vários" rules={[{ required: true, whitespace: true, message: 'Informe o plural' }]}>
-            <Input placeholder="Salas" maxLength={40} />
-          </Form.Item>
-          {!somenteLeitura && (
-            <Button htmlType="submit" loading={salvando}>
-              Salvar nome
-            </Button>
-          )}
-        </Form>
-      )}
-    </Secao>
-  )
-}
 
 // Valor inicial do campo de serviços: servicoIds do contrato; enquanto a API não o trouxer, sai de servicos
 const comServicoIds = (local) => ({ ...local, servicoIds: local.servicoIds ?? (local.servicos ?? []).map((s) => s.id) })
@@ -186,7 +119,6 @@ export default function Locais() {
       somenteLeitura={somenteLeitura}
       permitirExcluir={false}
       larguraTabela={960}
-      antes={<RotuloLocais somenteLeitura={somenteLeitura} />}
       expandable={
         verAgendamentos
           ? {

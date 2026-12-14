@@ -8,6 +8,7 @@ import { useOpcoesServico, useServicos } from '../data/useServicos.js'
 import { MAPA_ERROS_SERVICO } from '../data/api/servicos.js'
 import { duracaoTexto, moeda } from '../utils/formatos.js'
 import { rotulosLocal } from '../data/locais.js'
+import { contaUsos, quantidadeMaterial, regraQuantidadeInteira, sufixoQuantidade } from '../utils/materiais.js'
 
 // Lista de nomes dentro de uma célula: separados por vírgula, sem virar uma fileira de etiquetas
 const nomesEmLinha = (itens) => itens.map((i) => i.nome).join(', ')
@@ -21,6 +22,65 @@ function opcoesComVinculadas(ativas, vinculadas, rotulo = (i) => i.nome) {
     if (!porId.has(item.id)) porId.set(item.id, { value: item.id, label: ativas ? `${rotulo(item)} (inativo)` : rotulo(item) })
   }
   return [...porId.values()].sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
+}
+
+// Uma linha de "Usados em cada atendimento": material + quantidade. Material contado em usos (MAT-10):
+// quantidade inteira, sufixo uso/usos; senão, a unidade do material (un, cx...).
+// preserve nos itens: com o formulário em preserve={false}, desmontar um item da lista (o StrictMode
+// faz isso no desenvolvimento) apagaria o valor dele.
+function LinhaMaterial({ name, catalogo, opcoes, carregando, remover }) {
+  const form = Form.useFormInstance()
+  const caminho = (campo) => ['materiais', name, campo]
+  const mudou = (a, b) =>
+    a.materiais?.[name]?.materialId !== b.materiais?.[name]?.materialId ||
+    a.materiais?.[name]?.quantidade !== b.materiais?.[name]?.quantidade
+
+  // Trocar para um material em usos: a quantidade vira inteira (1,5 -> 2), para não travar o envio
+  const trocarMaterial = (id) => {
+    const q = Number(form.getFieldValue(caminho('quantidade')))
+    if (contaUsos(catalogo.get(id)) && Number.isFinite(q) && !Number.isInteger(q)) {
+      form.setFieldValue(caminho('quantidade'), Math.max(1, Math.ceil(q)))
+    }
+  }
+
+  return (
+    <Flex gap={8} align="start">
+      <Form.Item
+        name={[name, 'materialId']}
+        preserve
+        rules={[{ required: true, message: 'Escolha o material' }]}
+        className="item-lista item-lista-principal"
+      >
+        <Select placeholder="Material" showSearch optionFilterProp="label" loading={carregando} options={opcoes} onChange={trocarMaterial} />
+      </Form.Item>
+      <Form.Item noStyle shouldUpdate={mudou}>
+        {({ getFieldValue }) => {
+          const material = catalogo.get(getFieldValue(caminho('materialId')))
+          const quantidade = getFieldValue(caminho('quantidade'))
+          const emUsos = contaUsos(material)
+          return (
+            <Form.Item
+              name={[name, 'quantidade']}
+              preserve
+              rules={[{ required: true, message: 'Informe a quantidade' }, regraQuantidadeInteira(material)]}
+              className="item-lista"
+            >
+              <InputNumber
+                min={emUsos ? 1 : 0.01}
+                max={1000000}
+                precision={emUsos && Number.isInteger(Number(quantidade ?? 1)) ? 0 : undefined}
+                decimalSeparator=","
+                suffix={sufixoQuantidade(material, quantidade)}
+                aria-label="Quantidade"
+                className="campo-quantidade"
+              />
+            </Form.Item>
+          )
+        }}
+      </Form.Item>
+      <Button type="text" icon={<MinusCircleOutlined />} aria-label="Remover material" onClick={remover} />
+    </Flex>
+  )
 }
 
 export default function Servicos() {
@@ -39,10 +99,16 @@ export default function Servicos() {
   }
   const opcoesProfissionais = opcoesComVinculadas(opcoes.profissionais, vinculados('profissionais', 'id'))
   const opcoesLocais = opcoesComVinculadas(opcoes.locais, vinculados('locais', 'id'))
-  // Unidade junto do nome, quando o nome ainda não diz ("Luvas (cx)")
-  const opcoesMateriais = opcoesComVinculadas(opcoes.materiais, vinculados('materiais', 'materialId'), (m) =>
-    m.unidade && !m.nome.endsWith(`(${m.unidade})`) ? `${m.nome} (${m.unidade})` : m.nome,
+  // Unidade junto do nome, quando o nome ainda não diz ("Luvas (cx)"); contado em usos: "(em usos)"
+  const materiaisVinculados = vinculados('materiais', 'materialId')
+  const opcoesMateriais = opcoesComVinculadas(opcoes.materiais, materiaisVinculados, (m) =>
+    contaUsos(m) ? `${m.nome} (em usos)` : m.unidade && !m.nome.endsWith(`(${m.unidade})`) ? `${m.nome} (${m.unidade})` : m.nome,
   )
+  // Material de cada linha do formulário: as opções atuais valem mais que o que veio nos serviços
+  const catalogoMateriais = new Map([
+    ...materiaisVinculados.map((m) => [m.id, m]),
+    ...(opcoes.materiais ?? []).map((m) => [m.id, m]),
+  ])
 
   const colunas = [
     { title: 'Serviço', dataIndex: 'nome', sorter: (a, b) => a.nome.localeCompare(b.nome), render: (n) => <strong>{n}</strong> },
@@ -68,7 +134,7 @@ export default function Servicos() {
         ) : (
           lista.map((m) => (
             <div key={m.materialId}>
-              {m.quantidade ?? '—'} {m.unidade} de {m.nome}
+              {quantidadeMaterial(m.quantidade, m)} de {m.nome}
             </div>
           ))
         ),
@@ -174,26 +240,20 @@ export default function Servicos() {
               <h3 className="grupo-formulario">Materiais</h3>
               <Form.Item label="Usados em cada atendimento">
                 <Form.List name="materiais">
-                  {(fields, { add, remove }) => (
+                  {(fields, { add, remove }, { errors }) => (
                     <Flex vertical gap={8}>
-                      {/* preserve nos itens: com o formulário em preserve={false}, desmontar um item da lista
-                          (o StrictMode faz isso no desenvolvimento) apagaria o valor dele */}
                       {fields.map(({ key, name }) => (
-                        <Flex key={key} gap={8} align="start">
-                          <Form.Item name={[name, 'materialId']} preserve rules={[{ required: true, message: 'Escolha o material' }]} className="item-lista item-lista-principal">
-                            <Select placeholder="Material" showSearch optionFilterProp="label" loading={opcoes.carregando} options={opcoesMateriais} />
-                          </Form.Item>
-                          <Form.Item
-                            name={[name, 'quantidade']}
-                            preserve
-                            rules={[{ required: true, message: 'Informe a quantidade' }]}
-                            className="item-lista"
-                          >
-                            <InputNumber min={0.01} max={1000000} decimalSeparator="," aria-label="Quantidade" className="campo-quantidade" />
-                          </Form.Item>
-                          <Button type="text" icon={<MinusCircleOutlined />} aria-label="Remover material" onClick={() => remove(name)} />
-                        </Flex>
+                        <LinhaMaterial
+                          key={key}
+                          name={name}
+                          catalogo={catalogoMateriais}
+                          opcoes={opcoesMateriais}
+                          carregando={opcoes.carregando}
+                          remover={() => remove(name)}
+                        />
                       ))}
+                      {/* 422 da API no campo materiais (ex.: fração num material contado em usos) */}
+                      <Form.ErrorList errors={errors} />
                       <Button type="dashed" icon={<PlusOutlined />} onClick={() => add({ quantidade: 1 })}>
                         Adicionar material
                       </Button>

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useConsulta } from './api/useConsulta.js'
 import { agoraNaLoja } from './api/conversao.js'
 import {
@@ -45,22 +45,36 @@ export function useLocais() {
   }
 }
 
+// 403 de módulo desligado (backend/app/auth/dependencias.py): o GET /eu da tela está velho
+const moduloDesligado = (erro) => erro?.status === 403 && /módulo não está ativo/i.test(erro?.mensagem ?? '')
+
 /**
- * Como a loja chama os locais (Sala, Cadeira...). Retorna { rotulos: {singular, plural, atualizadoEm...} | null,
+ * Como a loja chama os locais (Sala, Cadeira...): GET/PUT /api/loja/configuracoes/rotulos-locais (CFG-07,
+ * permissão de Dados da loja, só com o módulo Locais). Retorna { rotulos: {singular, plural, atualizadoEm...} | null,
  * carregando, erro, recarregar, salvar({singular, plural}) }. Salvar recarrega a sessão (o menu muda).
+ * Módulo Locais desligado nesse meio tempo (403): recarrega a sessão, e a tela tira a seção.
  */
 export function useRotulosLocal() {
   const { eu, recarregar: recarregarSessao } = useSessaoLoja()
   const fuso = eu?.loja?.fusoHorario
-  const consulta = useConsulta((sinal) => obterRotulosLocal(fuso, sinal), ['locais-rotulos', fuso])
-  const { definirDados } = consulta
+  const consulta = useConsulta((sinal) => obterRotulosLocal(fuso, sinal), ['rotulos-locais', fuso])
+  const { definirDados, erro } = consulta
+
+  useEffect(() => {
+    if (moduloDesligado(erro)) recarregarSessao().catch(() => {})
+  }, [erro, recarregarSessao])
 
   const salvar = useCallback(
     async (valores) => {
-      const salvos = await salvarRotulosLocal(valores, fuso)
-      definirDados(salvos)
-      recarregarSessao().catch(() => {}) // o menu e os títulos leem o nome do GET /eu
-      return salvos
+      try {
+        const salvos = await salvarRotulosLocal(valores, fuso)
+        definirDados(salvos)
+        recarregarSessao().catch(() => {}) // o menu e os títulos leem o nome do GET /eu
+        return salvos
+      } catch (e) {
+        if (moduloDesligado(e)) recarregarSessao().catch(() => {})
+        throw e
+      }
     },
     [fuso, definirDados, recarregarSessao],
   )

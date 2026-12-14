@@ -21,6 +21,8 @@ const BUSCA_MINIMA = 2
 
 // Status finais (AGE-18): só o Administrador reabre
 export const STATUS_FINAIS = ['concluido', 'cancelado', 'nao_compareceu']
+// Em aberto: o que a Agenda mostra (AGE-31); os finais ficam na lista Agendamentos (AGE-30)
+export const STATUS_EM_ABERTO = ['pendente', 'agendado', 'confirmado']
 // Não ocupam o horário (mesma regra do banco)
 export const LIBERAM_HORARIO = ['cancelado', 'nao_compareceu']
 const TRANSICOES = {
@@ -52,12 +54,15 @@ export function useAdiado(valor, ms = 300) {
 
 /**
  * Lista paginada de agendamentos, com filtros no servidor (INT-13).
- * filtros: { funcionarioId, localId, inicio, fim, ordem } (datas "AAAA-MM-DD"; ordem 'asc' | 'desc' pelo início).
+ * filtros: { funcionarioId, localId, status, inicio, fim, ordem } (datas "AAAA-MM-DD"; ordem 'asc' | 'desc' pelo início;
+ * status: string[], vazio ou ausente = todas as situações; vai repetido na query: ?status=concluido&status=cancelado).
  * Mudar filtro volta à página 1.
  * Retorna { itens, total, pagina, porPagina, mudarPagina, carregando, atualizando, erro, recarregar }.
  */
-export function useListaAgendamentos(filtros) {
-  const chaveFiltros = JSON.stringify(filtros ?? {})
+export function useListaAgendamentos(filtrosTela) {
+  // Situação vazia = todas: não vai na query
+  const filtros = { ...filtrosTela, status: filtrosTela?.status?.length ? filtrosTela.status : undefined }
+  const chaveFiltros = JSON.stringify(filtros)
   const [estadoPagina, setEstadoPagina] = useState({ chave: chaveFiltros, pagina: 1 })
   // Filtro novo: página 1 (calculado na renderização, sem efeito)
   const pagina = estadoPagina.chave === chaveFiltros ? estadoPagina.pagina : 1

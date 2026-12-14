@@ -4,7 +4,7 @@ import { Alert, Button, Flex, Segmented, Select, Tooltip } from 'antd'
 import { LeftOutlined, MenuFoldOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons'
 import { useAcesso } from '../data/useAcesso.js'
 import { useAgenda } from '../data/useAgenda.js'
-import { useFiltrosAgenda } from '../data/useAgendamentos.js'
+import { STATUS_EM_ABERTO, useFiltrosAgenda } from '../data/useAgendamentos.js'
 import { agoraNaLoja, lerData } from '../data/api/conversao.js'
 import AgendamentoPainel from '../components/AgendamentoPainel.jsx'
 import { usePainel } from '../components/base/usePainel.js'
@@ -89,7 +89,8 @@ export default function Agenda() {
   const dias = modo === 'semana' ? diasDaSemana(referencia) : diasDoMes(referencia)
   const filtros = useFiltrosAgenda({ ativo: agenda.verEquipe })
   const funcionarioId = agenda.verEquipe ? profissional : null
-  const periodo = useAgenda({ inicio: dias[0], fim: dias.at(-1), funcionarioId })
+  // Só os em aberto (AGE-31): concluídos, cancelados e faltas ficam na lista Agendamentos
+  const periodo = useAgenda({ inicio: dias[0], fim: dias.at(-1), funcionarioId, status: STATUS_EM_ABERTO })
 
   // Ao trocar de semana/mês/profissional a consulta mantém os dados antigos até a resposta chegar.
   // Guarda qual período terminou de carregar por último: enquanto não for o da tela, a grade mostra
@@ -139,7 +140,11 @@ export default function Agenda() {
   return (
     <Pagina
       titulo="Agenda"
-      descricao={agenda.verEquipe ? undefined : 'Mostrando só a sua agenda.'}
+      descricao={
+        agenda.verEquipe
+          ? 'Concluídos, cancelados e faltas ficam em Agendamentos.'
+          : 'Mostrando só a sua agenda. Concluídos, cancelados e faltas ficam em Agendamentos.'
+      }
       acoes={
         agenda.criar && (
           <Button type="primary" icon={<PlusOutlined />} onClick={() => novo(dia)}>

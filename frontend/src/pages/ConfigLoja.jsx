@@ -18,13 +18,14 @@ import UltimaAlteracao from '../components/UltimaAlteracao.jsx'
 import EnvioLogo from '../components/EnvioLogo.jsx'
 import CoresSite from '../components/CoresSite.jsx'
 import AvisosEmail from '../components/AvisosEmail.jsx'
+import RotulosLocais from '../components/RotulosLocais.jsx'
 
 const titulo = 'Dados da loja'
 const descricao = 'Aparecem no site de agendamento e nos avisos enviados aos clientes.'
 
 // Configurações > Dados da loja (estrutura.md, 2.18)
 export default function ConfigLoja() {
-  const { pode } = useAcesso()
+  const { pode, moduloAtivo } = useAcesso()
   const { message } = App.useApp()
   const tratarErro = useTratarErro()
   const [form] = Form.useForm()
@@ -106,6 +107,9 @@ export default function ConfigLoja() {
               </div>
             </Form>
           </Secao>
+
+          {/* Só com o módulo Locais (CFG-07); a permissão é a de Dados da loja */}
+          {moduloAtivo('locais') && <RotulosLocais somenteLeitura={somenteLeitura} />}
 
           <Secao titulo="Avisos e e-mail" descricao="Lembrete aos clientes, prazo para cancelar pelo site e o e-mail que envia os avisos.">
             <AvisosEmail estado={configNotificacoes} nomeLoja={dados.nomeFantasia} somenteLeitura={somenteLeitura} />

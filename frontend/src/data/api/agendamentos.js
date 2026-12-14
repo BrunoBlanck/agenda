@@ -1,5 +1,6 @@
 import { api } from './cliente.js'
 import { enviarData, enviarDataHora, enviarNumero, lerDataHora, lerNumero, lerPagina, textoOuNulo } from './conversao.js'
+import { lerUsosPorUnidade } from './materiais.js'
 
 // Agendamentos (/api/loja/agendamentos) e listas de apoio do formulário (/api/loja/apoio/...).
 // Mapeamento explícito API -> tela (INT-09). Datas na hora de parede da loja (INT-11):
@@ -27,6 +28,8 @@ const lerMaterialUsado = (m) => ({
   nome: m?.nome ?? '—',
   unidade: m?.unidade ?? '',
   quantidade: lerNumero(m?.quantidade) ?? 0,
+  // 1 = quantidade em unidades; > 1 = em usos (MAT-10)
+  usosPorUnidade: lerUsosPorUnidade(m?.usos_por_unidade),
 })
 
 /** AgendamentoSaida -> agendamento da tela. Campos que podem vir null ficam null (a tela mostra "—"). */
@@ -219,7 +222,12 @@ export async function carregarApoioAgendamento(sinal) {
         }))
       : null,
     materiais: Array.isArray(dados?.materiais)
-      ? dados.materiais.map((m) => ({ id: m?.id, nome: m?.nome ?? '—', unidade: m?.unidade ?? '' }))
+      ? dados.materiais.map((m) => ({
+          id: m?.id,
+          nome: m?.nome ?? '—',
+          unidade: m?.unidade ?? '',
+          usosPorUnidade: lerUsosPorUnidade(m?.usos_por_unidade),
+        }))
       : null,
   }
 }
